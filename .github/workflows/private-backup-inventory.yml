@@ -31,19 +31,22 @@ jobs:
       - name: Run the selected backup operation
         env:
           HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+          HOSTINGER_HOST: ${{ secrets.HOSTINGER_HOST }}
+          HOSTINGER_PORT: ${{ secrets.HOSTINGER_PORT }}
+          HOSTINGER_USER: ${{ secrets.HOSTINGER_USER }}
+          HOSTINGER_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
           OPERATION: ${{ github.event_name == 'pull_request' && 'inspect' || inputs.action }}
           ARCHIVE_SHA256: ${{ inputs.sha256 }}
         run: |
           set -euo pipefail
-          host=151.106.116.33
-          host_port=65002
-          host_user=u831010370
+          host="${HOSTINGER_HOST:-151.106.116.33}"
+          host_port="${HOSTINGER_PORT:-65002}"
+          host_user="${HOSTINGER_USER:-u831010370}"
           target=/home/u831010370/domains/app.transtradeinternational.com/public_html
           install -m 700 -d "$RUNNER_TEMP/ssh"
           printf '%s\n' "$HOSTINGER_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/ssh/key"
-          ssh-keyscan -T 15 -p "$host_port" -t ed25519 "$host" 2>/dev/null > "$RUNNER_TEMP/ssh/known_hosts"
-          fingerprint=$(ssh-keygen -lf "$RUNNER_TEMP/ssh/known_hosts" -E sha256 | awk '{print $2}' | sort -u)
-          test "$fingerprint" = 'SHA256:Bid0atNrqK2cVKyC84j8BnqToKfMokX5myGJkNCvBsg'
+          test -n "$HOSTINGER_KNOWN_HOSTS"
+          printf '%s\n' "$HOSTINGER_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/ssh/known_hosts"
           chmod 600 "$RUNNER_TEMP/ssh/key" "$RUNNER_TEMP/ssh/known_hosts"
           ssh_args=(-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -i "$RUNNER_TEMP/ssh/key" -p "$host_port")
           case "$OPERATION" in
