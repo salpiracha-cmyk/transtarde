@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
-$root=realpath(sys_get_temp_dir()).'/tt-batch-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/work',0700);define('TT_DATA_DIR',$root);
+$fixture=realpath(sys_get_temp_dir()).'/tt-batch-'.bin2hex(random_bytes(8));
+mkdir($fixture,0700);mkdir($fixture.'/app',0700);$root=$fixture.'/app/..';
+mkdir($root.'/work',0700);define('TT_DATA_DIR',$root);
 require __DIR__.'/../../backup_lib.php';
 require __DIR__.'/../../scripts/backup_permissions_history.php';
 function tt_ensure_data_dir():void{}
@@ -63,4 +65,4 @@ try{
  $changed=tt_backup_build_identity($archive);touch($archive,$changed['mtime']-1);
  batch_check(tt_backup_filter_archived_permissions_history($private)===$private,'Unverified archive replacement restores full daily coverage');
  echo "PASS independently verified history restore and fail-closed backup coverage\n";
-}finally{batch_clean($root);}
+}finally{batch_clean($fixture);}

@@ -58,7 +58,9 @@ function tt_permissions_history_create(string $password): array {
                 if (($job['state'] ?? '') === 'preparing') throw new RuntimeException('An office backup is in progress.');
             }
         }
-        $sourceDir = TT_DATA_DIR.'/security-migrations';
+        $private = realpath(TT_DATA_DIR);
+        if ($private === false || is_link(TT_DATA_DIR)) throw new RuntimeException('Private storage is unavailable.');
+        $sourceDir = $private.'/security-migrations';
         if (realpath($sourceDir) !== $sourceDir || is_link($sourceDir) || !is_dir($sourceDir)) {
             throw new RuntimeException('The permissions history folder is unavailable.');
         }
@@ -71,8 +73,8 @@ function tt_permissions_history_create(string $password): array {
         }
         if (!$files) throw new RuntimeException('No eligible permissions history is available.');
         ksort($files);
-        $folder = tt_backup_dir().'/.permissions-migration-history';
-        if ((!is_dir($folder) && !mkdir($folder, 0700)) || realpath($folder) !== $folder || is_link($folder)) {
+        $folder = tt_backup_permissions_history_path();
+        if ($folder === null || (!is_dir($folder) && !mkdir($folder, 0700)) || realpath($folder) !== $folder || is_link($folder)) {
             throw new RuntimeException('The private archive folder is unavailable.');
         }
         $archive = $folder.'/permissions-migration-history.zip';

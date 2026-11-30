@@ -642,9 +642,16 @@ function tt_backup_is_permissions_history(string $rel): bool {
     return preg_match('~^security-migrations/auth-before-master-permissions-[0-9]{8}T[0-9]{6}Z\.json$~D', $rel) === 1;
 }
 
+function tt_backup_permissions_history_path(): ?string {
+    $private = realpath(TT_DATA_DIR);
+    if ($private === false || is_link(TT_DATA_DIR)) return null;
+    $backups = $private.'/backups';
+    return realpath($backups) === $backups && !is_link($backups) ? $backups.'/.permissions-migration-history' : null;
+}
+
 function tt_backup_filter_archived_permissions_history(array $private): array {
-    $folder = tt_backup_dir().'/.permissions-migration-history';
-    if (realpath($folder) !== $folder || is_link($folder)) return $private;
+    $folder = tt_backup_permissions_history_path();
+    if ($folder === null || realpath($folder) !== $folder || is_link($folder)) return $private;
     $receipt = $folder.'/verified.json';
     $activation = $folder.'/offsite.sha256';
     if (is_link($receipt) || is_link($activation) || !is_file($receipt) || !is_file($activation)) return $private;
