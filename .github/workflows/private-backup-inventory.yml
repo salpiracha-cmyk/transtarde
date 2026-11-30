@@ -1,5 +1,7 @@
 name: Inspect and archive Transtrade backup history
 on:
+  pull_request:
+    types: [opened, synchronize]
   workflow_dispatch:
     inputs:
       action:
@@ -18,7 +20,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   maintenance:
-    if: github.ref == 'refs/heads/ops/backup-archive-nov30'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ops/backup-archive-nov30') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'ops/backup-archive-nov30' &&
+       github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -26,7 +31,7 @@ jobs:
       - name: Run the selected backup operation
         env:
           HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-          OPERATION: ${{ inputs.action }}
+          OPERATION: ${{ github.event_name == 'pull_request' && 'inspect' || inputs.action }}
           ARCHIVE_SHA256: ${{ inputs.sha256 }}
         run: |
           set -euo pipefail
