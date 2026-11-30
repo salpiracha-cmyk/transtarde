@@ -72,9 +72,13 @@ jobs:
           <?php
           $live = getenv('TT_LIVE_BACKUP_APP');
           $stage = getenv('TT_ARCHIVE_STAGE');
-          require $live.'/auth_store.php';
+          $private = dirname($live).'/transtrade_private';
+          if (realpath($private) !== $private || !is_dir($private) || is_link($private)) exit(1);
+          define('TT_DATA_DIR', $private);
+          function tt_ensure_data_dir(): void {
+              if (!is_dir(TT_DATA_DIR) || is_link(TT_DATA_DIR)) throw new RuntimeException('Private storage is unavailable.');
+          }
           require $live.'/office_backup_auth.php';
-          if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
           require $stage.'/scripts/backup_permissions_history.php';
           $password = tt_backup_password_get();
           if ($password === null) { file_put_contents('php://stderr', "Managed backup password unavailable.\n"); exit(1); }
