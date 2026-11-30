@@ -41,6 +41,7 @@ function tt_office_job_failure(array $m,Throwable $error):array {
     $m['failedAt']=time();
     // Keep one bounded diagnostic record even if a later request starts a new job.
     $diagnostic=['job'=>$m['id']??'', 'failedAt'=>$m['failedAt'], 'errorCode'=>$m['errorCode']];
+    if($error instanceof TT_BackupSourceChanged)$diagnostic['source']=$error->source;
     $file=tt_office_job_dir().'/last-failure.json';
     if(!is_link($file)){
         $tmp=tempnam(tt_office_job_dir(),'.failure-');

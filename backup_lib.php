@@ -638,10 +638,41 @@ function tt_backup_portable_database_files(array $private,array $tables,array &$
     return $private;
 }
 
+function tt_backup_is_permissions_history(string $rel): bool {
+    return preg_match('~^security-migrations/auth-before-master-permissions-[0-9]{8}T[0-9]{6}Z\.json$~D', $rel) === 1;
+}
+
+function tt_backup_filter_archived_permissions_history(array $private): array {
+    $folder = tt_backup_dir().'/.permissions-migration-history';
+    if (realpath($folder) !== $folder || is_link($folder)) return $private;
+    $receipt = $folder.'/verified.json';
+    $activation = $folder.'/offsite.sha256';
+    if (is_link($receipt) || is_link($activation) || !is_file($receipt) || !is_file($activation)) return $private;
+    try {
+        $offsite = trim((string)@file_get_contents($activation, false, null, 0, 128));
+        $record = json_decode((string)@file_get_contents($receipt, false, null, 0, 524288), true, 16, JSON_THROW_ON_ERROR);
+        if (!preg_match('/^[a-f0-9]{64}$/D', $offsite) || $offsite !== ($record['sha256'] ?? null)
+            || !is_array($record['sources'] ?? null)
+            || tt_backup_build_identity($folder.'/permissions-migration-history.zip') !== ($record['archive'] ?? null)) return $private;
+    } catch (RuntimeException | JsonException) {
+        return $private;
+    }
+    foreach ($record['sources'] as $rel => $identity) {
+        if (!isset($private[$rel]) || !tt_backup_is_permissions_history((string)$rel)) continue;
+        try {
+            if (tt_backup_build_identity($private[$rel]) === $identity) unset($private[$rel]);
+        } catch (RuntimeException) {
+            // Leave an unavailable or changed entry for normal capture checks.
+        }
+    }
+    return $private;
+}
+
 function tt_backup_download_sources(bool $full,string $scope,array &$portableTemps):array {
     [$business,$datasets]=$scope==='software'?[[],[]]:tt_backup_business_payloads();$private=tt_backup_portable_database_files(tt_backup_snapshot_private_files($portableTemps),tt_backup_database_rows(),$portableTemps);$appFiles=$full&&$scope!=='data'?tt_backup_app_files():[];$documents=[];
     // Office delivery packages are working copies, kept outside downloaded backups.
     $private=array_filter($private,static fn($path,$rel)=>!str_starts_with($rel,'office_agent_jobs/'),ARRAY_FILTER_USE_BOTH);
+    if ($full && $scope === 'data') $private = tt_backup_filter_archived_permissions_history($private);
     if($scope==='software')$private=array_filter($private,static fn($path,$rel)=>$rel==='auth.json'||str_starts_with($rel,'master-documents/')||preg_match('/(^|[_.-])(settings|config|master)([_.-]|$)/i',$rel),ARRAY_FILTER_USE_BOTH);
     if($scope==='software'){
         // Masters embedded in operational stores are references, never journals.
@@ -1054,28 +1085,74 @@ function tt_backup_build_cleanup(string $dir,array $plan):void {
     }
 }
 function tt_backup_build_identity(string $path):array {
-    clearstatcache(true,$path);if(is_link($path)||!is_file($path))throw new RuntimeException('Archive source unavailable.');
-    return array_intersect_key(stat($path),array_flip(['dev','ino','size','mtime','ctime']));
+    clearstatcache(true,$path);
+    $stat = !is_link($path) && is_file($path) ? @stat($path) : false;
+    if ($stat === false) throw new RuntimeException('Archive source unavailable.');
+    return array_intersect_key($stat, array_flip(['dev','ino','size','mtime','ctime']));
+}
+
+final class TT_BackupSourceChanged extends RuntimeException {
+    public function __construct(public readonly array $source) {
+        parent::__construct('Archive source changed; request a fresh snapshot.');
+    }
+}
+
+function tt_backup_assert_build_source(array &$file, int $offset): void {
+    try {
+        $actual = tt_backup_build_identity($file['path']);
+    } catch (RuntimeException) {
+        $actual = null;
+    }
+    $expected = $file['identity'];
+    if ($actual === $expected) return;
+    // A change to a staged file's metadata is recoverable only if the bytes
+    // still match the capture and the file stays stable throughout that read.
+    if (isset($file['capturedSha256']) && $actual !== null && $actual['size'] === $expected['size']) {
+        $sha = @hash_file('sha256', $file['path']);
+        if ($sha !== false && hash_equals($file['capturedSha256'], $sha)) {
+            try {
+                if (tt_backup_build_identity($file['path']) === $actual) {
+                    $file['identity'] = $actual;
+                    return;
+                }
+            } catch (RuntimeException) {
+                $actual = null;
+            }
+        }
+    }
+    $changed = $actual === null ? ['unavailable'] : array_values(array_filter(
+        array_keys($expected), static fn(string $field): bool => ($actual[$field] ?? null) !== $expected[$field]
+    ));
+    tt_backup_fail_build_source($file, $offset, $changed);
+}
+function tt_backup_fail_build_source(array $file, int $offset, array $changed): never {
+    throw new TT_BackupSourceChanged([
+        'entry' => substr((string)($file['logical'][0] ?? ''), 0, 1024),
+        'offset' => $offset,
+        'changedFields' => $changed,
+        'staged' => preg_match('/^build-source-[0-9]+$/D', basename($file['path'])) === 1,
+    ]);
 }
 /** Freeze mutable private records before the long archive pass. Never copy torn writes. */
-function tt_backup_stage_record(string $source,string $target):void {
+function tt_backup_stage_record(string $source,string $target):string {
     $before=tt_backup_build_identity($source);
     $input=fopen($source,'rb');if(!$input)throw new RuntimeException('Snapshot source unavailable.');
     $output=null;
     try {
         if(!flock($input,LOCK_SH|LOCK_NB))throw new RuntimeException('Snapshot source busy.');
         $output=fopen($target,'wb');if(!$output)throw new RuntimeException('Cannot stage snapshot.');
-        chmod($target,0600);$copied=0;
+        chmod($target,0600);$copied=0;$captureHash=hash_init('sha256');
         while(!feof($input)){
             $chunk=fread($input,1048576);if($chunk===false)throw new RuntimeException('Cannot read snapshot source.');
             if($chunk==='')break;
             $length=strlen($chunk);$written=0;
             while($written<$length){$n=fwrite($output,substr($chunk,$written));if($n===false||$n===0)throw new RuntimeException('Cannot write snapshot.');$written+=$n;}
-            $copied+=$length;
+            $copied+=$length;hash_update($captureHash,$chunk);
             // Yield during large record capture, as well as during archive building.
             if($length===1048576)usleep(250000);
         }
         if(!fflush($output)||$copied!==$before['size']||tt_backup_build_identity($source)!==$before)throw new RuntimeException('Snapshot source changed during capture.');
+        return hash_final($captureHash);
     } finally {if(is_resource($output))fclose($output);flock($input,LOCK_UN);fclose($input);}
 }
 /** Capture canonical inputs once, then encrypt at most 64 MiB per status request. No key is persisted. */
@@ -1085,22 +1162,33 @@ function tt_backup_build_init(string $dir,string $scope,?callable $sources=null)
     tt_backup_build_state($dir,$plan);$temps=[];
     try{
         [$business,$datasets,$private,$app,$documents]=$sources?$sources():tt_backup_download_sources(true,$scope,$temps);
-        $plan['sheets']=count($datasets);$files=[];
-        $own=function(?string $bytes,?string $original)use($dir,&$plan):string{
+        $plan['sheets']=count($datasets);$files=[];$captureHashes=[];
+        $own=function(?string $bytes,?string $original)use($dir,&$plan,&$captureHashes):string{
             $path=$dir.'/build-source-'.count($plan['owned']);
             if(is_link($path)||(is_file($path)&&(lstat($path)['nlink']??0)!==1))throw new RuntimeException('Unsafe temporary source.');
             tt_backup_require_space($dir,($bytes!==null?strlen($bytes):(filesize($original)?:0))*2);
             $plan['owned'][]=$path;tt_backup_build_state($dir,$plan);
-            if($bytes!==null){if(file_put_contents($path,$bytes)!==strlen($bytes))throw new RuntimeException('Cannot stage generated report.');}
-            else tt_backup_stage_record($original,$path);
+            if($bytes!==null){
+                if(file_put_contents($path,$bytes)!==strlen($bytes))throw new RuntimeException('Cannot stage generated report.');
+                $captureHashes[$path]=hash('sha256',$bytes);
+            }else $captureHashes[$path]=tt_backup_stage_record($original,$path);
             chmod($path,0600);return $path;
         };
+        // Telegram delivery PDFs and their indexes can expire during archive creation. Capture
+        // them before spending time writing the larger business and rollback files.
+        $snapshot=[];
+        foreach($private as $logical=>$path){
+            if(preg_match('~^telegram-reports/[a-f0-9]{48}\.(pdf|json)$~D',$logical) && !isset($snapshot[$path])){
+                $snapshot[$path]=$own(null,$path);
+            }
+        }
         foreach($business as $logical=>$bytes)$files[$logical]=[$own($bytes,null),true];
-        $snapshot=[];foreach($private as $logical=>$path){
+        foreach($private as $logical=>$path){
             if(isset($snapshot[$path]))continue;
             // JSON records, indexes, logs and queues can change during normal use.
             // Immutable uploaded documents keep their existing identity checks.
-            $mutable=(bool)preg_match('/\.(json|jsonl|ndjson|log|txt|csv|sql)$/i',$path);
+            $mutable=($scope!=='permissions-history'||!tt_backup_is_permissions_history($logical))
+                &&(bool)preg_match('/\.(json|jsonl|ndjson|log|txt|csv|sql)$/i',$path);
             $snapshot[$path]=(in_array($path,$temps,true)||$mutable)?$own(null,$path):$path;
         }
         foreach($documents+tt_backup_module_documents($private) as $logical=>$path)$files[$logical]=[$snapshot[$path]??$path,(bool)preg_match('/\.(json|txt|csv|log|sql|php|js|mjs|css|html|htm|svg|xml|md|yml|yaml|py|ps1|sh)([.-]|$)/i',$path)];
@@ -1109,7 +1197,9 @@ function tt_backup_build_init(string $dir,string $scope,?callable $sources=null)
         $byPath=[];
         foreach($files as $logical=>[$path,$compress]){
             if(isset($byPath[$path])){$plan['files'][$byPath[$path]]['logical'][]=$logical;continue;}
-            $byPath[$path]=count($plan['files']);$plan['files'][]=['path'=>$path,'compress'=>$compress,'logical'=>[$logical],'identity'=>tt_backup_build_identity($path)];
+            $file=['path'=>$path,'compress'=>$compress,'logical'=>[$logical],'identity'=>tt_backup_build_identity($path)];
+            if(isset($captureHashes[$path]))$file['capturedSha256']=$captureHashes[$path];
+            $byPath[$path]=count($plan['files']);$plan['files'][]=$file;
         }
         $revision=trim((string)@file_get_contents(__DIR__.'/.transtrade-release'));
         if(!preg_match('/^[a-f0-9]{40}$/D',$revision)){$code=[];foreach($app?:tt_backup_app_files() as $rel=>$path)$code[$rel]=hash_file('sha256',$path);ksort($code);$revision=hash('sha256',json_encode($code,JSON_THROW_ON_ERROR));}
@@ -1124,23 +1214,31 @@ function tt_backup_build_step(string $dir,string $password,int $maxBytes=6710886
     $zip=new TT_SimpleZipWriter($dir.'/build.zip',$p['zip']);$bytes=0;$start=microtime(true);
     try{
         while($p['index']<count($p['files'])){
-            $f=$p['files'][$p['index']];$path=$f['path'];if(tt_backup_build_identity($path)!==$f['identity'])throw new RuntimeException('Archive source changed; request a fresh snapshot.');
+            $f=&$p['files'][$p['index']];$path=$f['path'];tt_backup_assert_build_source($f,$p['offset']);
             $h=fopen($path,'rb');if(!$h)throw new RuntimeException('Archive source unavailable.');
             try{if(fseek($h,$p['offset'])!==0)throw new RuntimeException('Invalid archive cursor.');$plain=fread($h,1048576);if($plain===false)throw new RuntimeException('Cannot read archive source.');}finally{fclose($h);}
             $enc=tt_backup_encrypt($plain,$key,$f['compress']);$stored='Encrypted/'.str_pad((string)$p['counter']++,6,'0',STR_PAD_LEFT).'.bin';
             $zip->addString($stored,$enc['cipher'],false);unset($enc['cipher']);$enc['stored']=$stored;$p['chunks'][]=$enc;
             $n=strlen($plain);$p['offset']+=$n;$bytes+=$n;
             if($p['offset']>=(int)$f['identity']['size']){
-                $sha=hash_file('sha256',$path);if(!$sha||tt_backup_build_identity($path)!==$f['identity'])throw new RuntimeException('Archive source changed.');
+                $sha=hash_file('sha256',$path);tt_backup_assert_build_source($f,$p['offset']);
+                if(!$sha)throw new RuntimeException('Archive source hash unavailable.');
+                if(isset($f['capturedSha256'])&&!hash_equals($f['capturedSha256'],$sha)){
+                    tt_backup_fail_build_source($f,$p['offset'],['sha256']);
+                }
                 foreach($f['logical'] as $logical)$p['map'][$logical]=['size'=>$p['offset'],'sha256'=>$sha,'chunks'=>$p['chunks']];
                 $p['index']++;$p['offset']=0;$p['chunks']=[];
             }
+            unset($f);
             if($bytes>=max(1,$maxBytes)||microtime(true)-$start>=2)break;
         }
         if($p['index']<count($p['files'])){$p['zip']=$zip->suspend();tt_backup_build_state($dir,$p);return null;}
         $private=$app=[];foreach($p['map'] as $logical=>$entry){$row=['path'=>'','size'=>$entry['size'],'sha256'=>$entry['sha256']];if(str_starts_with($logical,'System_Recovery/private/')){$row['path']=substr($logical,24);$private[]=$row;}elseif(str_starts_with($logical,'Application_Code/')){$row['path']=substr($logical,17);$app[]=$row;}}
-        $manifest=['schema'=>TT_BACKUP_SCHEMA,'application'=>'Transtrade','appVersion'=>TT_BACKUP_APP_VERSION,'type'=>'full_recovery','createdAt'=>gmdate('c'),'scope'=>$p['scope'],'softwareRevision'=>$p['revision'],'recoveryFileCount'=>count($private),'recoveryFiles'=>$private,'businessSheets'=>$p['sheets'],'containsTechnicalSecrets'=>true,'appFileCount'=>count($app),'applicationFiles'=>$app,'encryption'=>['algorithm'=>'AES-256-GCM','kdf'=>'PBKDF2-HMAC-SHA256','iterations'=>200000,'salt'=>$p['salt']],'encryptedEntries'=>$p['map']];
-        $zip->addString('README.txt',"TRANSTRADE COMPLETE RECOVERY BACKUP\nSensitive contents are encrypted. Restore through Super Admin > Backup & Data Export.\n");
+        $history=$p['scope']==='permissions-history';
+        $manifest=['schema'=>TT_BACKUP_SCHEMA,'application'=>'Transtrade','appVersion'=>TT_BACKUP_APP_VERSION,'type'=>$history?'permissions_migration_history':'full_recovery','createdAt'=>gmdate('c'),'scope'=>$p['scope'],'softwareRevision'=>$p['revision'],'recoveryFileCount'=>count($private),'recoveryFiles'=>$private,'businessSheets'=>$p['sheets'],'containsTechnicalSecrets'=>true,'appFileCount'=>count($app),'applicationFiles'=>$app,'encryption'=>['algorithm'=>'AES-256-GCM','kdf'=>'PBKDF2-HMAC-SHA256','iterations'=>200000,'salt'=>$p['salt']],'encryptedEntries'=>$p['map']];
+        $readme=$history?"TRANSTRADE PERMISSIONS MIGRATION HISTORY\nRecover into a separate folder with scripts/backup_permissions_history.php.\n"
+            : "TRANSTRADE COMPLETE RECOVERY BACKUP\nSensitive contents are encrypted. Restore through Super Admin > Backup & Data Export.\n";
+        $zip->addString('README.txt',$readme);
         $zip->addString('backup-manifest.json',json_encode($manifest,JSON_THROW_ON_ERROR));$zip->close();tt_backup_build_cleanup($dir,$p);
         return $dir.'/build.zip';
     }catch(Throwable $e){try{$zip->suspend();}catch(Throwable){}throw $e;}

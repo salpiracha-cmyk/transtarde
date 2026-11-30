@@ -1,3 +1,23 @@
+## Permissions migration history
+
+The private `backups/.permissions-migration-history/permissions-migration-history.zip`
+can hold old `auth-before-master-permissions-*.json` rollback copies in one
+encrypted archive. Run `php scripts/backup_permissions_history.php create` on
+the host to create it and verify each restored entry. Keep an independently
+downloaded copy with the password used at creation.
+
+After verifying the downloaded ZIP's SHA-256 against the creation receipt,
+place that digest on its own line in `offsite.sha256` beside the hosted archive.
+Data backups then skip only entries covered by the receipt whose original file
+identity still matches. Changed or newly created rollback copies are included
+by default. If validation of the archive or receipt fails, the Data backup
+includes the originals. Existing rollback files are preserved.
+
+For a standalone recovery, run
+`php scripts/backup_permissions_history.php recover <archive.zip> <new-folder>`
+and supply the backup password on standard input from a silent prompt. The
+command verifies and extracts the history to the new folder.
+
 ## Manual backup selection
 
 Update existing PC settings keeps the saved connection and makes no immediate backup download. Backup Now offers separate Daily data, Monthly data and Software and setup selections. Selecting both data folders downloads one verified data archive and saves it in both places. Manual data selection does not mark the scheduled run complete. The automatic 18:00 Pakistan-time tasks, compatible software policy and retention remain in effect.
