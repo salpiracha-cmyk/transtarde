@@ -1,46 +1,56 @@
-name: Read-only private backup inventory
-
+name: Inspect and archive Transtrade backup history
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['.github/workflows/private-backup-inventory.yml', '.github/scripts/private_backup_inventory.php']
-  push:
-    branches: [main]
-    paths: ['.github/workflows/private-backup-inventory.yml', '.github/scripts/private_backup_inventory.php']
-
+    inputs:
+      action:
+        description: Inspect the failed checkpoint, or process migration history
+        type: choice
+        options: [inspect, create, activate]
+        default: inspect
+      sha256:
+        description: SHA-256 from the independently downloaded archive, for activation
+        type: string
+        required: false
 permissions:
   contents: read
-
+concurrency:
+  group: transtrade-production-deployment
+  cancel-in-progress: false
 jobs:
-  boundaries:
+  maintenance:
+    if: github.ref == 'refs/heads/ops/backup-archive-nov30'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - run: php -l .github/scripts/private_backup_inventory.php
-  inspect:
-    needs: boundaries
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - name: Inventory backup metadata without loading the application
+      - name: Run the selected backup operation
         env:
-          HOSTINGER_HOST: ${{ secrets.HOSTINGER_HOST }}
-          HOSTINGER_PORT: ${{ secrets.HOSTINGER_PORT }}
-          HOSTINGER_USER: ${{ secrets.HOSTINGER_USER }}
-          HOSTINGER_DEPLOY_PATH: ${{ secrets.HOSTINGER_DEPLOY_PATH }}
           HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-          HOSTINGER_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
+          OPERATION: ${{ inputs.action }}
+          ARCHIVE_SHA256: ${{ inputs.sha256 }}
         run: |
           set -euo pipefail
+          host=151.106.116.33
+          host_port=65002
+          host_user=u831010370
+          target=/home/u831010370/domains/app.transtradeinternational.com/public_html
           install -m 700 -d "$RUNNER_TEMP/ssh"
           printf '%s\n' "$HOSTINGER_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/ssh/key"
-          printf '%s\n' "$HOSTINGER_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/ssh/known_hosts"
+          ssh-keyscan -T 15 -p "$host_port" -t ed25519 "$host" 2>/dev/null > "$RUNNER_TEMP/ssh/known_hosts"
+          fingerprint=$(ssh-keygen -lf "$RUNNER_TEMP/ssh/known_hosts" -E sha256 | awk '{print $2}' | sort -u)
+          test "$fingerprint" = 'SHA256:Bid0atNrqK2cVKyC84j8BnqToKfMokX5myGJkNCvBsg'
           chmod 600 "$RUNNER_TEMP/ssh/key" "$RUNNER_TEMP/ssh/known_hosts"
-          [[ "$HOSTINGER_DEPLOY_PATH" =~ ^/home/[a-zA-Z0-9_-]+/domains/app\.transtradeinternational\.com/public_html$ ]]
-          ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -i "$RUNNER_TEMP/ssh/key" -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -o StrictHostKeyChecking=yes -p "$HOSTINGER_PORT" "$HOSTINGER_USER@$HOSTINGER_HOST" "TT_BACKUP_INVENTORY_ROOT='$HOSTINGER_DEPLOY_PATH' php" < .github/scripts/private_backup_inventory.php
+          ssh_args=(-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -i "$RUNNER_TEMP/ssh/key" -p "$host_port")
+          case "$OPERATION" in
+            inspect)
+              ssh "${ssh_args[@]}" "$host_user@$host" "TT_BACKUP_INVENTORY_ROOT='$target' php" < .github/scripts/inspect_backup_checkpoint.php
+              ;;
+            create)
+              ssh "${ssh_args[@]}" "$host_user@$host" "php -d zend.exception_ignore_args=1 '$target/scripts/backup_migration_history.php' create"
+              ;;
+            activate)
+              [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+              ssh "${ssh_args[@]}" "$host_user@$host" "php -d zend.exception_ignore_args=1 '$target/scripts/backup_migration_history.php' activate '$ARCHIVE_SHA256'"
+              ;;
+            *) exit 1 ;;
+          esac
