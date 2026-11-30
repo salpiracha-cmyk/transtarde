@@ -12,6 +12,8 @@ on:
       - '.github/workflows/hosting-housekeeping.yml'
       - '.github/workflows/milling-exports-qa.yml'
       - '.github/scripts/private_backup_inventory.php'
+      - '.github/scripts/inspect_office_source_change.php'
+      - '.github/workflows/archive-permissions-history.yml'
       - '.github/scripts/retire_october_auto_snapshots.php'
       - '.github/workflows/retire-october-auto-snapshots.yml'
       - '.github/scripts/hosting_housekeeping.sh'
