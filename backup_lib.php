@@ -1170,34 +1170,44 @@ function tt_backup_build_init(string $dir,string $scope,?callable $sources=null)
     try{
         [$business,$datasets,$private,$app,$documents]=$sources?$sources():tt_backup_download_sources(true,$scope,$temps);
         $plan['sheets']=count($datasets);$files=[];$captureHashes=[];
-        $own=function(?string $bytes,?string $original)use($dir,&$plan,&$captureHashes):string{
-            $path=$dir.'/build-source-'.count($plan['owned']);
-            if(is_link($path)||(is_file($path)&&(lstat($path)['nlink']??0)!==1))throw new RuntimeException('Unsafe temporary source.');
+        // Capture expiring Telegram delivery files before reports and other records.
+        $deliverySources=[];
+        foreach($private as $logical=>$path){
+            if(preg_match('~^telegram-reports/[a-f0-9]{48}\.(pdf|json)$~D',$logical)) $deliverySources[$path]=true;
+        }
+        $snapshot=[];$recordSources=[];
+        foreach($private as $logical=>$path){
+            if(isset($snapshot[$path]))continue;
+            $snapshot[$path]=$path;
+            if(isset($deliverySources[$path]))continue;
+            // Immutable uploads and archived rollback originals keep direct identity checks.
+            $mutable=($scope!=='permissions-history'||!tt_backup_is_permissions_history($logical))
+                &&(bool)preg_match('/\.(json|jsonl|ndjson|log|txt|csv|sql)$/i',$path);
+            if(in_array($path,$temps,true)||$mutable)$recordSources[$path]=true;
+        }
+        // Record every reserved path before writing any staged data. An interrupted
+        // capture can still clean up its own files, including a partially written one.
+        $captureCount=count($deliverySources)+count($business)+count($recordSources);
+        for($i=0;$i<$captureCount;$i++){
+            $path=$dir.'/build-source-'.$i;
+            if(is_link($path)||file_exists($path))throw new RuntimeException('Unsafe temporary source.');
+            $plan['owned'][]=$path;
+        }
+        tt_backup_build_state($dir,$plan);
+        $nextCapture=0;
+        $own=function(?string $bytes,?string $original)use($dir,$plan,&$captureHashes,&$nextCapture):string{
+            $path=$plan['owned'][$nextCapture++];
+            if(is_link($path)||file_exists($path))throw new RuntimeException('Unsafe temporary source.');
             tt_backup_require_space($dir,($bytes!==null?strlen($bytes):(filesize($original)?:0))*2);
-            $plan['owned'][]=$path;tt_backup_build_state($dir,$plan);
             if($bytes!==null){
                 if(file_put_contents($path,$bytes)!==strlen($bytes))throw new RuntimeException('Cannot stage generated report.');
                 $captureHashes[$path]=hash('sha256',$bytes);
             }else $captureHashes[$path]=tt_backup_stage_record($original,$path);
             chmod($path,0600);return $path;
         };
-        // Telegram delivery PDFs and their indexes can expire during archive creation. Capture
-        // them before spending time writing the larger business and rollback files.
-        $snapshot=[];
-        foreach($private as $logical=>$path){
-            if(preg_match('~^telegram-reports/[a-f0-9]{48}\.(pdf|json)$~D',$logical) && !isset($snapshot[$path])){
-                $snapshot[$path]=$own(null,$path);
-            }
-        }
+        foreach(array_keys($deliverySources) as $path)$snapshot[$path]=$own(null,$path);
         foreach($business as $logical=>$bytes)$files[$logical]=[$own($bytes,null),true];
-        foreach($private as $logical=>$path){
-            if(isset($snapshot[$path]))continue;
-            // JSON records, indexes, logs and queues can change during normal use.
-            // Immutable uploaded documents keep their existing identity checks.
-            $mutable=($scope!=='permissions-history'||!tt_backup_is_permissions_history($logical))
-                &&(bool)preg_match('/\.(json|jsonl|ndjson|log|txt|csv|sql)$/i',$path);
-            $snapshot[$path]=(in_array($path,$temps,true)||$mutable)?$own(null,$path):$path;
-        }
+        foreach(array_keys($recordSources) as $path)$snapshot[$path]=$own(null,$path);
         foreach($documents+tt_backup_module_documents($private) as $logical=>$path)$files[$logical]=[$snapshot[$path]??$path,(bool)preg_match('/\.(json|txt|csv|log|sql|php|js|mjs|css|html|htm|svg|xml|md|yml|yaml|py|ps1|sh)([.-]|$)/i',$path)];
         foreach($private as $logical=>$path)$files['System_Recovery/private/'.$logical]=[$snapshot[$path],(bool)preg_match('/\.(json|txt|csv|log|sql|php|js|mjs|css|html|htm|svg|xml|md|yml|yaml|py|ps1|sh)([.-]|$)/i',$path)];
         foreach($app as $logical=>$path)$files['Application_Code/'.$logical]=[$path,(bool)preg_match('/\.(json|txt|csv|log|sql|php|js|mjs|css|html|htm|svg|xml|md|yml|yaml|py|ps1|sh)([.-]|$)/i',$path)];
