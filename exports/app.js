@@ -2384,7 +2384,7 @@ function applyProductMaster__legacy_v1(c,identity){applyProductMasterBeforeHsCod
 const newContractShapeBeforeHsCode=newContractShape__legacy_v1;
 function newContractShape(){return{...newContractShapeBeforeHsCode(),hsCode:'',balanceAdditionalEnabled:false,balanceAdditionalText:'',paymentWordingOverride:'',paymentSectionOverride:''}};
 const blankDocumentsBeforeHsCode=blankDocuments__legacy_v0;
-function blankDocuments(c,buyer){const out=blankDocumentsBeforeHsCode(c,buyer);out.customs.hsCode=productHsCode(c);return out};
+function blankDocuments(c,buyer){const out=blankDocumentsBeforeHsCode(c,buyer);out.customs.hsCode=productHsCode(c);out.customs.hsCodeContractSource=productHsCode(c);return out};
 const upgradeStateBeforeHsCode=upgradeState__legacy_v2;
 function upgradeState(stage=true){upgradeStateBeforeHsCode();for(const c of state.contracts){c.shipmentMode=shipmentModeOf(c);c.hsCode=productHsCode(c);if(c.saleThrough==='Broker'){c.saleThrough='Indentor';c.indentor=String(c.indentor||c.broker||'');c.indentorCommissionPerMT=num(c.indentorCommissionPerMT||0)}else{c.saleThrough=c.saleThrough==='Indentor'?'Indentor':'Direct';c.indentor=String(c.indentor||'');c.indentorCommissionPerMT=num(c.indentorCommissionPerMT||0)}delete c.broker;}for(const s of state.shipments){const c=contractByRef(s.contractRef);s.shipmentMode=shipmentModeOf(c||s);if(c&&s.customs&&!s.customs.hsCode)s.customs.hsCode=productHsCode(c);if(s.kind==='lot'&&s.commercial&&(!s.commercial.invoiceNo||String(s.commercial.invoiceNo).startsWith(`${s.contractRef}/`))){const siblings=state.shipments.filter(x=>x.kind==='lot'&&x.parentProcessId===s.parentProcessId),index=siblings.indexOf(s);s.commercial.invoiceNo=s.contractRef+(index>0?String.fromCharCode(96+index):'')}}if(stage)projectExportWorkspace(state)};
 
@@ -2392,7 +2392,16 @@ function nextCommercialInvoiceNo(process){const count=lotsFor(process).filter(x=
 function makeLotRecord(process,plan){const c=contractByRef(process.contractRef),breakBulk=isBreakBulk(c),qty=(plan.allocations||[]).reduce((sum,row)=>sum+(breakBulk?(num(row.netKg)||num(row.bags)*packingUnitKg(c.packings?.[num(row.packIndex)]||{},c))/1000:num(row.containers)*num(row.weightPer)),0),contributionCount=(plan.allocations||[]).reduce((sum,row)=>sum+(breakBulk?num(row.bags):num(row.containers)),0),containers=breakBulk?0:(num(plan.physicalContainers)||contributionCount),loadingPlan=structuredClone({...plan,physicalContainers:containers,shipmentMode:shipmentModeOf(c)}),lot=Object.assign({id:uid('L'),kind:'lot',parentProcessId:process.id,lotId:plan.lotId,contractRef:process.contractRef,buyer:process.buyer,seller:process.seller,shipmentMode:shipmentModeOf(c),plannedQty:qty,containers,contributionCount,status:'Lot Created',next:breakBulk?'Documents pending':'Awaiting Mill loading actuals',cancelled:false,completed:false,loadingPlan,lc:structuredClone(process.lc||{saved:false,documents:[],conditions:[]})},blankDocuments(c,process.buyer));lot.loadingProgrammeNo=plan.loadingProgrammeNo||'';lot.bl.notify=process.bl?.notify||process.buyer;lot.bl.bookingNumber=plan.loadingProgrammeNo||plan.bookingNumber||'';lot.customs.invoiceNo=c.ref;lot.commercial.invoiceNo=nextCommercialInvoiceNo(process);lot.commercial.date='';return lot};
 
 
-function docHsCode(s,c){return String(s?.customs?.hsCode||productHsCode(c)||'').trim()}
+function customsHsCode(s,c){
+ const x=s?.customs||{},code=productHsCode(c),key=value=>String(value||'').replace(/\./g,'').trim();
+ if(Object.hasOwn(x,'hsCodeContractSource'))return key(x.hsCodeContractSource)!==key(code)?code:String(x.hsCode||code).trim();
+ // Older records have no source marker. A saved code matching the preceding
+ // contract code follows its amendment; unrelated manual codes stay intact.
+ const previous=[...(c?.versions||[])].reverse().map(row=>row.snapshot).find(row=>row&&key(productHsCode(row))!==key(code));
+ if(previous&&key(x.hsCode)===key(productHsCode(previous)))return code;
+ return String(x.hsCode||code).trim();
+}
+function docHsCode(s,c){return customsHsCode(s,c)}
 function docPort(c){return incotermBase(c)==='FOB'?String(c.pol||'').trim():contractPort(c)}
 function fiGdRows(s){const reference=row=>{const number=typeof row==='string'?row:String(row?.number||'').trim(),date=typeof row==='object'&&row?.date?fmt(row.date):'';return[number,date].filter(Boolean).join(' / ')},fi=(s.customs?.fiAllocations||[]).map(reference).filter(Boolean).join(', '),gd=(s.customs?.gdRefs||[]).map(reference).filter(Boolean).join(', ');return{fi,gd}}
 function customsBankDetails__legacy_v0(s){const fi=(s.customs?.fiAllocations||[]).reduce((sum,row)=>sum+num(row.amount),0),open=num(s.customs?.openAccount);if(fi>0&&open<=0)return'';const bank=String(s.customs?.bank||'').trim(),iban=String(s.customs?.iban||'').trim();return bank||iban?`<div class="docPartyBox"><b>BANK DETAILS</b>${esc(bank)}${iban?`<br><b>IBAN:</b> ${esc(iban)}`:''}</div>`:''}
@@ -3022,7 +3031,7 @@ function ttApprovedCustomsPayment(s,c,total,currency){
  if(!showBreakdown&&!showBank)return'';
  return`<div class="approvedPaymentBankGrid ${showBreakdown&&showBank?'':'single'}">${showBreakdown?`<div><b>PAYMENT BREAKDOWN</b><span>FI NO.: ${esc(fi)}</span><span>FI AMOUNT: ${esc(customsCurrencyAmount(fiAmount,currency))}</span><span>BALANCE: ${esc(customsCurrencyAmount(balance,currency))}</span></div>`:''}${showBank?`<div><b>BANK DETAILS</b>${s.customs?.bank?`<span>BANK NAME: ${esc(ttOutputEnglish(s.customs.bank))}</span>`:''}${s.customs?.iban?`<span>IBAN: ${esc(s.customs.iban)}</span>`:''}</div>`:''}</div>`
 }
-function customsDescriptionHTML(s,c){const description=formatOutputBrandReferences(String(s.customs?.description||documentGoodsName(c)).trim(),c);return`<div class="customsExactDescription">${esc(description).replace(/\n/g,'<br>')}</div>${s.customs?.hsCode?`<br><b>HS CODE: ${esc(s.customs.hsCode)}</b>`:''}`}
+function customsDescriptionHTML(s,c){const description=formatOutputBrandReferences(String(s.customs?.description||documentGoodsName(c)).trim(),c),hsCode=customsHsCode(s,c);return`<div class="customsExactDescription">${esc(description).replace(/\n/g,'<br>')}</div>${hsCode?`<br><b>HS CODE: ${esc(hsCode)}</b>`:''}`}
 function freshCustomsInvoiceDocument(s,c,title='CUSTOMS INVOICE'){c=shipmentDocumentContext(s,c);
  title=/^CUSTOM INVOICE$/i.test(String(title))?'CUSTOMS INVOICE':title;
  const dc=customsDocumentContext(s,c),x=s.customs||{},t=customsDocumentTotals(s,dc),lines=invoiceLines(s,dc,true),currency=x.currency||dc.currency,total=lines.reduce((sum,line)=>sum+num(line.amount),0),party=buyerOf(dc),isPhyto=/^PHYTOSANITARY INVOICE$/i.test(String(title));
@@ -3289,6 +3298,7 @@ function customsChangeSummary(before,after){
  return changed[0]+' and '+(changed.length-1)+' other fields';
 }
 async function commitCustomsEdit(s,action,detail,fi){
+ s.customs.hsCodeContractSource=productHsCode(contractByRef(s.contractRef));
  const sync=window.TT_SHARED_SYNC,baseline=committedExportSnapshot();
  const saved=baseline?.shipments?.find(row=>row.id===s.id&&row.kind==='lot');
  if(!sync?.commitContractChanges||!saved)throw new Error('The saved lot is unavailable. Reopen Exports before saving Customs.');
@@ -3317,7 +3327,7 @@ function renderCustoms(d){
  const s=shipment(),c=contractByRef(s.contractRef),x=s.customs,t=customsDocumentTotals(s,c),isTG=s.seller==='TG',contractDescription=contractQualityValue(c),partyOptions=customsPartyOptions(s,c),partyChoice=x.importerChoice||(isTG?'TG':'BUYER');
  x.invoiceNo=x.invoiceNo||c.ref;x.fiAllocations=Array.isArray(x.fiAllocations)?x.fiAllocations:[];x.currency=customsCurrencyFor(s,c);
  const contractHsCode=productHsCode(c);
- if(!x.hsCode)x.hsCode=contractHsCode;
+ x.hsCode=customsHsCode(s,c);x.hsCodeContractSource=contractHsCode;
  if(x.descriptionSource!=='amended'){x.description=contractDescription;x.descriptionSource='contract'}
  if(isTG){x.customsPaymentCode=ttDirectCustomsPaymentCode(x);x.paymentTerms=ttDirectCustomsPaymentLabel(x.customsPaymentCode)}
  const invoiceValue=customsInvoiceValue(s,c),fiValue=x.fiAllocations.reduce((sum,row)=>sum+num(row.amount),0),openValue=x.openAccount==null?Math.max(0,invoiceValue-fiValue):num(x.openAccount);
