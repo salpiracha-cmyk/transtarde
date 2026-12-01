@@ -73,7 +73,15 @@ assert.equal(syncs,0,'Typing, selecting and switching tabs never save');
  // Explicit TG Save must refresh office files after acknowledgement, and retain retry on error.
  let queued=0;w.TT_SHIPMENT_FILES={};t.officeSetup(async()=>{queued++;throw Error('Fixture office upload refused')});
  const failedOffice=await q('#saveTGPack').onclick();assert.equal(failedOffice,false);assert.equal(queued,1);assert.match(q('#exportSaveError').textContent,/office copy was not refreshed.*office upload refused/);assert.equal(q('#saveTGPack').disabled,false);
- failSave=true;await q('#saveTGPack').onclick();assert.equal(queued,1,'A refused server save cannot queue office files');failSave=false;
+ // Change a draft field so this attempt requires a server write even in the same millisecond.
+ input('#tgRelBank','Fixture bank edit for refused save');
+ const savesBeforeRefusal=syncs;
+ failSave=true;
+ assert.equal(await q('#saveTGPack').onclick(),false);
+ assert.equal(syncs,savesBeforeRefusal+1,'The changed draft is submitted for acknowledgement');
+ assert.match(q('#exportSaveError').textContent,/Fixture save refused/);
+ assert.equal(queued,1,'A refused server save cannot queue office files');
+ failSave=false;
  t.officeSetup(async()=>{queued++;return{count:8,path:'Buyer / Contract / Lot',warnings:['Send original phytosanitary separately']}});
  const main=w.document.createElement('div');main.id='main';w.document.body.append(main);assert.equal(await q('#saveTGPack').onclick(),true);assert.equal(queued,2);assert.match(main.textContent,/8 files queued/);assert.match(main.querySelector('.danger').textContent,/phytosanitary separately/);
 
