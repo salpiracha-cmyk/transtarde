@@ -38,6 +38,26 @@ try{
  $failed=false;try{tt_backup_build_step($root.'/work',$password);}catch(TT_BackupSourceChanged $error){$failed=$error->source['staged']===true;}batch_check($failed,'A same-size replacement with different bytes is refused');
  echo "PASS bounded archive continuation, full decrypt/hash, source-change refusal and global generation lock\n";
 
+ $interrupted=$root.'/interrupted';mkdir($interrupted,0700);
+ symlink($root.'/auth.json',$root.'/invalid-source.json');
+ $interruptedSources=fn()=>[['Accounts/report.csv'=>"amount\n100\n"],[],
+     ['auth.json'=>$root.'/auth.json','invalid-source.json'=>$root.'/invalid-source.json'],[],[]];
+ $failed=false;
+ try{tt_backup_build_init($interrupted,'data',$interruptedSources);}catch(RuntimeException){$failed=true;}
+ $reservation=tt_backup_build_state($interrupted);
+ batch_check($failed&&count($reservation['owned'])===3,'Reserve all staged paths before an interrupted capture');
+ batch_check(is_file($reservation['owned'][0])&&is_file($reservation['owned'][1])&&!file_exists($reservation['owned'][2]),'Capture stops at the unsafe source');
+ tt_backup_build_cleanup($interrupted,$reservation);
+ batch_check(!file_exists($reservation['owned'][0])&&!file_exists($reservation['owned'][1]),'Interrupted capture cleans completed stages');
+ $conflict=$root.'/conflict';mkdir($conflict,0700);
+ file_put_contents($conflict.'/build-source-1','untracked fixture');
+ $failed=false;
+ try{tt_backup_build_init($conflict,'data',$interruptedSources);}catch(RuntimeException){$failed=true;}
+ tt_backup_build_cleanup($conflict,tt_backup_build_state($conflict));
+ batch_check($failed&&file_get_contents($conflict.'/build-source-1')==='untracked fixture','An untracked target is held for review');
+ unlink($root.'/invalid-source.json');
+ echo "PASS staged path reservations and interrupted capture cleanup\n";
+
  mkdir($root.'/security-migrations',0700);
  $older='security-migrations/auth-before-master-permissions-20261101T120000Z.json';
  $older2='security-migrations/auth-before-master-permissions-20261101T120100Z.json';
