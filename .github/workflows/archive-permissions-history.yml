@@ -1,4 +1,4 @@
-name: Prepare verified permissions history archive
+name: Verify hosted permissions history coverage
 
 on:
   workflow_dispatch:
@@ -14,84 +14,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
+  verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     env:
-      CANDIDATE: b0099dbecd33e6570a1862a5d7c1aaad615ececb
-      INSTALLED: b4e8814e0c79a3947eef6db14decdf4cfed20f3c
       HOSTINGER_HOST: 151.106.116.33
       HOSTINGER_PORT: '65002'
       HOSTINGER_USER: u831010370
       TARGET: /home/u831010370/domains/app.transtradeinternational.com/public_html
     steps:
-      - uses: actions/checkout@v4
-        with:
-          path: operations
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: b0099dbecd33e6570a1862a5d7c1aaad615ececb
-          path: candidate
-          persist-credentials: false
-      - name: Verify the immutable archive implementation on isolated data
-        run: php candidate/tests/security/backup_resumable_build_test.php
-      - name: Inspect the failed checkpoint and create a private, encrypted archive
+      - name: Confirm the deployed Data backup recognizes the verified archive
         env:
           HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
           install -m 700 -d "$RUNNER_TEMP/ssh"
           printf '%s\n' "$HOSTINGER_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/ssh/key"
           chmod 600 "$RUNNER_TEMP/ssh/key"
           ssh-keyscan -T 15 -p "$HOSTINGER_PORT" -t ed25519 "$HOSTINGER_HOST" 2>/dev/null > "$RUNNER_TEMP/ssh/known_hosts"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/ssh/known_hosts" -E sha256 | awk '{ print $2 }' | sort -u)" = 'SHA256:Bid0atNrqK2cVKyC84j8BnqToKfMokX5myGJkNCvBsg'
-          sshcmd=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -o StrictHostKeyChecking=yes -i "$RUNNER_TEMP/ssh/key" -p "$HOSTINGER_PORT" "$HOSTINGER_USER@$HOSTINGER_HOST")
-          "${sshcmd[@]}" "TT_BACKUP_INVENTORY_ROOT='$TARGET' php -d zend.exception_ignore_args=1" < operations/.github/scripts/inspect_office_source_change.php \
-            || echo 'OFFICE_SOURCE_CHECKPOINT_UNAVAILABLE'
-          stage=$("${sshcmd[@]}" "umask 077; mktemp -d '${TARGET%/public_html}/.transtrade-deploy/.permissions-history-XXXXXXXX'")
-          [[ "$stage" =~ ^/home/u831010370/domains/app\.transtradeinternational\.com/\.transtrade-deploy/\.permissions-history-[A-Za-z0-9]{8}$ ]]
-          cleanup() {
-            "${sshcmd[@]}" "rm -f '$stage/backup_lib.php' '$stage/.transtrade-release' '$stage/scripts/backup_permissions_history.php'; rmdir '$stage/scripts' '$stage'" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          lib=$(sha256sum candidate/backup_lib.php | cut -d' ' -f1)
-          command=$(sha256sum candidate/scripts/backup_permissions_history.php | cut -d' ' -f1)
-          tar -cf - -C candidate backup_lib.php scripts/backup_permissions_history.php | "${sshcmd[@]}" "umask 077; tar -xf - -C '$stage'"
-          "${sshcmd[@]}" "bash -s -- '$TARGET' '$stage' '$INSTALLED' '$lib' '$command'" <<'REMOTE'
-          set -euo pipefail
-          umask 077
-          target=$1
-          stage=$2
-          test "$(cat "$target/.transtrade-release")" = "$3"
-          printf '%s  %s\n' "$4" "$stage/backup_lib.php" "$5" "$stage/scripts/backup_permissions_history.php" | sha256sum -c - >/dev/null
-          cp "$target/.transtrade-release" "$stage/.transtrade-release"
-          TT_LIVE_BACKUP_APP="$target" TT_ARCHIVE_STAGE="$stage" php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1 <<'PHP'
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -o StrictHostKeyChecking=yes \
+            -i "$RUNNER_TEMP/ssh/key" -p "$HOSTINGER_PORT" "$HOSTINGER_USER@$HOSTINGER_HOST" \
+            "TT_PRODUCTION_TARGET='$TARGET' php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1" <<'PHP'
           <?php
-          $live = getenv('TT_LIVE_BACKUP_APP');
-          $stage = getenv('TT_ARCHIVE_STAGE');
-          $private = dirname($live).'/transtrade_private';
-          if (realpath($private) !== $private || !is_dir($private) || is_link($private)) exit(1);
-          define('TT_DATA_DIR', $private);
-          function tt_ensure_data_dir(): void {
-              if (!is_dir(TT_DATA_DIR) || is_link(TT_DATA_DIR)) throw new RuntimeException('Private storage is unavailable.');
+          $target = getenv('TT_PRODUCTION_TARGET');
+          $release = trim((string)@file_get_contents($target.'/.transtrade-release'));
+          if (!preg_match('/^[a-f0-9]{40}$/D', $release)) exit(1);
+          define('TT_DATA_DIR', $target.'/../transtrade_private');
+          require $target.'/backup_lib.php';
+          if (!function_exists('tt_backup_filter_archived_permissions_history')) exit(1);
+          $base = TT_DATA_DIR.'/security-migrations';
+          if (!is_dir($base) || is_link($base)) exit(1);
+          $sources = [];
+          foreach (new DirectoryIterator($base) as $path) {
+              $entry = 'security-migrations/'.$path->getFilename();
+              if ($path->isFile() && !$path->isLink() && tt_backup_is_permissions_history($entry)) $sources[$entry] = $path->getPathname();
           }
-          require $live.'/office_backup_auth.php';
-          require $stage.'/scripts/backup_permissions_history.php';
-          $password = tt_backup_password_get();
-          if ($password === null) { file_put_contents('php://stderr', "Managed backup password unavailable.\n"); exit(1); }
-          try { $result = tt_permissions_history_create($password); }
-          catch (Throwable $e) { file_put_contents('php://stderr', 'Archive preparation stopped: '.$e->getMessage().PHP_EOL); exit(1); }
-          echo 'PERMISSIONS_HISTORY_RESTORE_VERIFIED'.PHP_EOL;
+          $retained = tt_backup_filter_archived_permissions_history($sources);
+          $archive = tt_backup_permissions_history_path();
+          $receipt = $archive === null ? null : @file_get_contents($archive.'/verified.json', false, null, 0, 524288);
+          $record = is_string($receipt) ? json_decode($receipt, true) : [];
+          $verified = is_array($record['sources'] ?? null) ? count($record['sources']) : 0;
+          $excluded = count(array_diff_key($sources, $retained));
+          if ($excluded === 0 || $excluded !== $verified) {
+              file_put_contents('php://stderr', "Active history coverage needs review.\n");
+              exit(1);
+          }
+          echo 'HOSTED_HISTORY_COVERAGE_VERIFIED files='.$excluded.PHP_EOL;
           PHP
-          folder="${target%/public_html}/transtrade_private/backups/.permissions-migration-history"
-          archive="$folder/permissions-migration-history.zip"
-          test -f "$archive" && test -f "$folder/verified.json" && test ! -e "$folder/offsite.sha256"
-          if [ "$(stat -c %s "$archive")" -gt 12582912 ]; then
-            mkdir -m 700 "$folder/download-parts"
-            split -b 12m -d -a 2 "$archive" "$folder/download-parts/history.part-"
-            find "$folder/download-parts" -maxdepth 1 -type f -name 'history.part-*' -printf '%f %s\n' | sort
-          fi
-          REMOTE
