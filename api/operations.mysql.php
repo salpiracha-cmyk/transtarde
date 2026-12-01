@@ -485,7 +485,7 @@ function operations_sync_contract_hs_codes(array $current,array $merged): array 
         if($prior&&$key($prior['hsCode']??'')!==$key($code)){
             $customs['hsCode']=$code;
             $customs['hsCodeContractSource']=$code;
-        }elseif(($shipments[(string)($shipment['id']??'')]['customs']??null)!==$customs){
+        }elseif($code!==''&&$key($shipments[(string)($shipment['id']??'')]['customs']['hsCode']??'')!==$key($customs['hsCode']??'')){
             // A manual Customs edit is valid until the next contract-code change.
             $customs['hsCodeContractSource']=$code;
         }

@@ -17,4 +17,6 @@ $manual=merge_hs($saved,$manual);check_hs($manual['shipments'][0]['customs']['hs
 check_hs(merge_hs($manual,$manual)['shipments'][0]['customs']===$manual['shipments'][0]['customs'],'Unchanged contract preserves saved override');
 $renamed=$manual;$renamed['contracts'][0]['ref']='TG/MGT/02A';$renamed['contracts'][0]['hsCode']='1006.3090';$renamed['shipments'][0]['contractRef']='TG/MGT/02A';
 $renamed=merge_hs($manual,$renamed);check_hs($renamed['shipments'][0]['customs']['hsCode']==='1006.3090','Next amendment follows identity even with renamed reference');
+$legacy=$old;unset($legacy['contracts'][0]['hsCode']);$bankEdit=$legacy;$bankEdit['shipments'][0]['customs']['bank']='Fixture Bank';
+check_hs(merge_hs($legacy,$bankEdit)['shipments'][0]['customs']===$bankEdit['shipments'][0]['customs'],'Unrelated Customs edits without a contract HS code remain exact');
 echo "PASS server contract HS autofill, manual Customs edits, reload preservation, source identity and unrelated fields\n";
