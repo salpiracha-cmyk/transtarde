@@ -470,6 +470,30 @@ function operations_history_subset(array $saved,mixed $incoming): bool {
     return true;
 }
 
+/** Derived HS autofill runs after the contract write has passed its permissions. */
+function operations_sync_contract_hs_codes(array $current,array $merged): array {
+    $previous=operations_list_by_identity((array)($current['contracts']??[]),'id');
+    $contracts=operations_list_by_identity((array)($merged['contracts']??[]),'ref');
+    $shipments=operations_list_by_identity((array)($current['shipments']??[]),'id');
+    $key=static fn($code)=>str_replace('.','',trim((string)$code));
+    foreach($merged['shipments']??[] as $index=>$shipment){
+        $contract=$contracts[(string)($shipment['contractRef']??'')]??null;
+        if(!$contract||!is_array($shipment['customs']??null))continue;
+        $code=trim((string)($contract['hsCode']??''));
+        $prior=$previous[(string)($contract['id']??'')]??null;
+        $customs=$shipment['customs'];
+        if($prior&&$key($prior['hsCode']??'')!==$key($code)){
+            $customs['hsCode']=$code;
+            $customs['hsCodeContractSource']=$code;
+        }elseif(($shipments[(string)($shipment['id']??'')]['customs']??null)!==$customs){
+            // A manual Customs edit is valid until the next contract-code change.
+            $customs['hsCodeContractSource']=$code;
+        }
+        $merged['shipments'][$index]['customs']=$customs;
+    }
+    return $merged;
+}
+
 function operations_merge_export(string $currentJson, string $incomingJson, string $sourceModule, array $actor = [],array $replacedBagPos=[]): string {
     $current = json_decode($currentJson, true);
     $incoming = json_decode($incomingJson, true);
@@ -734,7 +758,7 @@ function operations_merge_export(string $currentJson, string $incomingJson, stri
     // while Accounts and Milling keep their additive alert merge branches.
     $merged['alerts'] = array_values((array)($incoming['alerts'] ?? []));
     $merged['audits'] = ep_merge_audits((array)($current['audits'] ?? []), (array)($incoming['audits'] ?? []));
-    return json_encode($applyTombstones($merged), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return json_encode($applyTombstones(operations_sync_contract_hs_codes($current,$merged)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 }
 
 /**
