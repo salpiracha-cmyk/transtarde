@@ -26,7 +26,8 @@ assert.doesNotMatch(syncBody,/set\(STORE_EXPORTSYNC/,'new container saves must u
 
 assert.match(html,/RETRY OR CORRECT CONTAINER SAVE/,'the operator must be told that the pending record can be corrected');
 
-assert.match(html,/Gate Pass remains locked/,'partial container saves must keep Gate Pass printing locked');
+assert.match(html,/Gate Pass Locked/,'partial container saves must display their locked gate pass');
+assert.ok(!html.includes('Save a valid container number and any loading details'),'saved containers do not need a standing prompt');
 assert.match(html,/function canCompleteShipment[\s\S]{0,700}containerLoadingComplete/,'a shipment cannot complete while any saved container remains partial');
 assert.match(html,/SHIPMENT: \$\{escHtml\(x\._ttShipmentId[\s\S]{0,300}CONTRACT: \$\{escHtml\(x\.contractRef[\s\S]{0,300}LOT: \$\{escHtml\(x\.ref/,'selected Milling loading instructions must show the exact shipment, contract, and lot identity');
 const shipment={id:1,status:'Open',totalContainers:10,bagsPerContainer:560,containers:[],audit:[]};

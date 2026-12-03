@@ -4,7 +4,7 @@ const root={contracts:[{ref:'C1',product:'Rice',packings:[{brand:'A',size:50}]}]
 const old={id:'CARD-KEEP',_ttBridge:'exports',_ttBridgeId:'S1|C1|L1|1',_ttBridgeIndex:1,contractRef:'C1',_ttLotId:'L1',ref:'L1',containers:[{container:'ABCD1234567',bags:20,weight:1000}]};
 const values=new Map([['root',root],['tt30ship',[old]],['tt30bags',[{id:'RECEIPT-KEEP',_ttBridge:'exports',received:20}]]]);
 const context={access:{moduleId:'exports'},EXPORT_STORE:'root',parse:(k,f)=>values.get(k)??f,put:(k,v)=>values.set(k,v),stableId:k=>'NEW-'+k,cornContract:()=>false,saveNow:async()=>{},setTimeout,console,Date,Map,Set,Number,String};vm.createContext(context);
-vm.runInContext(source.slice(source.indexOf('  function exportsToMill(){'),source.indexOf('  const containerNumberKey=')),context);context.exportsToMill();
+vm.runInContext(source.slice(source.indexOf('  function exportsToMill(){'),source.indexOf('  function millToExports(')),context);context.exportsToMill();
 assert.equal(values.get('tt30bags')[0].id,'RECEIPT-KEEP','A hidden bag instruction family must not delete acknowledged receipts');
 const rows=values.get('tt30ship');assert.equal(rows.length,1);assert.equal(rows[0].id,'CARD-KEEP');assert.equal(rows[0]._ttBridgeIndex,1);assert.equal(rows[0]._ttBridgeId,'S1|C1|L1|1');assert.deepEqual(rows[0].containers,old.containers);
 assert.equal(rows[0].dryon,'Yes');assert.equal(rows[0].craft,'Yes');assert.equal(rows[0].inspection,'SGS');assert.equal(rows[0].dpp,'Yes');

@@ -8,6 +8,7 @@ require_once __DIR__.'/commodity_weights_core.php';
 require_once __DIR__.'/exmill_corn_core.php';
 require_once __DIR__.'/local_sales_source_core.php';
 require_once __DIR__.'/pohanch_receipt_core.php';
+require_once __DIR__.'/native_loading_handoff.php';
 
 require dirname(__DIR__) . '/auth_store.php';
 require dirname(__DIR__) . '/backup_lib.php';
@@ -789,7 +790,8 @@ function operations_file_fallback(array $user): never {
     $arrivalBefore=$key==='tt30slips'&&in_array($sourceModule,['Mill','Milling'],true)&&is_array($body['arrivalBefore']??null)?$body['arrivalBefore']:null;
     $contractChanges=operations_contract_input($body,$key,$sourceModule);
     $contractRequest=operations_contract_request($body,$contractChanges);
-    if($contractChanges!==null)$value='{}';
+    $nativeLoading=nlh_request($body,$key,$sourceModule);
+    if($contractChanges!==null||$nativeLoading!==null)$value='{}';
     if (!operations_key_allowed($key) || !is_string($value)) operations_respond(['ok'=>false,'error'=>'Invalid operational update.'],422);
     json_decode($value,true); if (json_last_error()!==JSON_ERROR_NONE) operations_respond(['ok'=>false,'error'=>'Operational data must be valid JSON.'],422);
     if (!in_array($sourceModule,['Exports','Mill','Milling','Accounts','Super Admin'],true)) operations_respond(['ok'=>false,'error'=>'Invalid source module.'],422);
@@ -811,12 +813,13 @@ function operations_file_fallback(array $user): never {
         $receipt=$visible===null?null:operations_contract_receipt($visible,$contractRequest);
         if($receipt!==null){
             $value=$old;
-        }elseif($baseVersion!==$keyVersion&&($baseVersion>$keyVersion||$visible===null||!operations_contract_can_rebase($contractChanges,$contractRequest,$visible))){
+        }elseif($nativeLoading===null&&$baseVersion!==$keyVersion&&($baseVersion>$keyVersion||$visible===null||!operations_contract_can_rebase($contractChanges,$contractRequest,$visible))){
             $conflict=true;
         }else{
             $value=$contractRequest!==null?operations_contract_candidate($contractChanges,$contractRequest,$sourceValues,$user):
                 ($contractChanges===null?operations_restore_write_artwork($key,$value,$sourceValues):operations_expand_contract_changes($contractChanges,$sourceValues,$user));
-            $value=os_prepare_write($user,$key,$value,(array)($store['values']??[]));
+            if($nativeLoading!==null)[$value,$nativeReceipt]=nlh_project($user,$nativeLoading,$sourceValues);
+            else $value=os_prepare_write($user,$key,$value,(array)($store['values']??[]));
             $value=operations_instruction_ack($user,$key,$old,$value,(array)($store['values']??[]));
             $value=operations_duplicate_prepare($user,$key,$old,$value,(array)($store['values']??[]));
             operations_validate_export_bridge($key,$old,$value,$sourceModule,(string)($store['values']['transtrade_export_v3_operational']??''));
@@ -827,7 +830,7 @@ function operations_file_fallback(array $user): never {
             operations_validate_row_actions($user,$sourceModule,$key,$old,$value);
             operations_validate_quarantine($user,$key,$old,$value,(array)($store['values']??[]));
             operations_validate_pohanch_identity($key,$old,$value);
-            if ($key==='transtrade_export_v3_operational') { operations_validate_export_permissions($user,$sourceModule,$old,$value); operations_validate_lot_reopening($old,$value,$user,$sourceModule); $value=operations_merge_export($old,$value,$sourceModule,$user,operations_replaced_bag_pos($contractChanges)); }
+            if ($key==='transtrade_export_v3_operational' && $nativeLoading===null) { operations_validate_export_permissions($user,$sourceModule,$old,$value); operations_validate_lot_reopening($old,$value,$user,$sourceModule); $value=operations_merge_export($old,$value,$sourceModule,$user,operations_replaced_bag_pos($contractChanges)); }
             if($contractRequest!==null){
                 $receipt=operations_contract_receipt(json_decode($value,true,512,JSON_THROW_ON_ERROR),$contractRequest);
                 if($receipt===null)throw new DomainException('This contract could not be committed. Review the saved contract and its linked records.');
@@ -864,6 +867,7 @@ function operations_file_fallback(array $user): never {
         $revision=(int)($store['revision']??0);
     } finally { lsc_unlock($localSalesLock);flock($handle,LOCK_UN); fclose($handle); }
     if ($conflict) operations_respond(['ok'=>false,'conflict'=>true,'error'=>$contractRequest!==null?(($contractRequest['kind']??'')==='bagOrder'?'This Bag Order or its packing requirements changed. Reopen it before applying your edits.':'This contract or a linked record changed. Reopen it to review the latest saved version before applying your edits.'):'A newer shared update is available. Refresh before saving again.','keyVersion'=>$keyVersion],409);
+    if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($old,(string)($store['values'][$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly??false,(string)($store['values'][$key]??$value));
     operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'updatedAt'=>gmdate('c'),'value'=>operations_public_value($key,(string)($store['values'][$key]??$value),$user,(array)$store['values']), 'related'=>operations_related($store['values'],$store['meta'],$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$old,(string)($store['values'][$key]??$value),$user));
@@ -917,7 +921,8 @@ try {
     $arrivalBefore=$key==='tt30slips'&&in_array($sourceModule,['Mill','Milling'],true)&&is_array($body['arrivalBefore']??null)?$body['arrivalBefore']:null;
     $contractChanges=operations_contract_input($body,$key,$sourceModule);
     $contractRequest=operations_contract_request($body,$contractChanges);
-    if($contractChanges!==null)$value='{}';
+    $nativeLoading=nlh_request($body,$key,$sourceModule);
+    if($contractChanges!==null||$nativeLoading!==null)$value='{}';
     if (!operations_key_allowed($key) || !is_string($value)) operations_respond(['ok' => false, 'error' => 'Invalid operational update.'], 422);
     json_decode($value, true);
     if (json_last_error() !== JSON_ERROR_NONE) operations_respond(['ok' => false, 'error' => 'Operational data must be valid JSON.'], 422);
@@ -952,7 +957,7 @@ try {
         $db->rollBack();
         operations_respond(['ok'=>true,'keyVersion'=>$version,'value'=>operations_public_value($key,$oldPayload,$user),'contractReceipt'=>$receipt]);
     }
-    if ($baseVersion !== $version&&($baseVersion>$version||$visible===null||!operations_contract_can_rebase($contractChanges,$contractRequest,$visible))) {
+    if ($nativeLoading===null&&$baseVersion !== $version&&($baseVersion>$version||$visible===null||!operations_contract_can_rebase($contractChanges,$contractRequest,$visible))) {
         $db->rollBack();
         operations_respond([
             'ok' => false,
@@ -975,10 +980,15 @@ try {
         $rootRead->execute(['transtrade_export_v3_operational']);
         return $json=(string)($rootRead->fetchColumn()?:'');
     };
-    $scopeValues=[];foreach($db->query('SELECT storage_key,payload FROM tt_operation_records')->fetchAll() as $r)$scopeValues[(string)$r['storage_key']]=(string)$r['payload'];
+    $scopeValues=[];
+    if($nativeLoading!==null){
+        $loadingRead=$db->query("SELECT payload FROM tt_operation_records WHERE storage_key = 'tt30ship'");
+        $scopeValues=[$key=>$oldPayload,'tt30ship'=>(string)($loadingRead->fetchColumn()?:'[]')];
+    }else foreach($db->query('SELECT storage_key,payload FROM tt_operation_records')->fetchAll() as $r)$scopeValues[(string)$r['storage_key']]=(string)$r['payload'];
     if($contractRequest!==null)$value=operations_contract_candidate($contractChanges,$contractRequest,$scopeValues,$user);
     elseif($contractChanges!==null)$value=operations_expand_contract_changes($contractChanges,$scopeValues,$user);
-    $value=os_prepare_write($user,$key,$value,$scopeValues);
+    if($nativeLoading!==null)[$value,$nativeReceipt]=nlh_project($user,$nativeLoading,$scopeValues);
+    else $value=os_prepare_write($user,$key,$value,$scopeValues);
     $value=operations_instruction_ack($user,$key,$oldPayload,$value,$scopeValues);
     $value=operations_duplicate_prepare($user,$key,$oldPayload,$value,$scopeValues);
     operations_validate_export_bridge($key, $oldPayload, $value, $sourceModule, $exportRoot);
@@ -995,7 +1005,7 @@ try {
     operations_validate_row_actions($user,$sourceModule,$key,$oldPayload,$value);
     operations_validate_quarantine($user,$key,$oldPayload,$value,$scopeValues);
     operations_validate_pohanch_identity($key,$oldPayload,$value);
-    if ($key === 'transtrade_export_v3_operational') {
+    if ($key === 'transtrade_export_v3_operational' && $nativeLoading===null) {
         operations_validate_export_permissions($user,$sourceModule,$oldPayload,$value);
         operations_validate_lot_reopening($oldPayload, $value, $user, $sourceModule);
         $value = operations_merge_export($oldPayload, $value, $sourceModule,$user,operations_replaced_bag_pos($contractChanges));
@@ -1061,6 +1071,7 @@ try {
         $history->execute([$changedKey,$newVersion,hash('sha256',$changedValue),$now,$name,$userId,$writer]);
     }
     $db->commit();lsc_unlock($localSalesLock??null);
+    if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$version,'keyVersion'=>$version,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($oldPayload,(string)($nextValues[$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     if($inventoryLock){$release=$db->prepare('SELECT RELEASE_LOCK(?)');$release->execute(['tt_inventory_'.substr(hash('sha256',operations_env('DB_NAME')),0,24)]);$inventoryLock=false;}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly,(string)($nextValues[$key]??$value));
