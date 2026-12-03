@@ -24,8 +24,58 @@ const syncBody=html.slice(syncStart,syncEnd);
 assert.doesNotMatch(syncBody,/set\(STORE_EXPORTSYNC/,'new container saves must use one canonical tt30ship write, not a second partial Export-sync write');
 assert.match(html,/if\(containerCommitPending\)\{const pending=containerCommitPending;containerCommitPending=null;currentShipment=pending\.s\.id;editingContainerId=pending\.c\.id/,'a failed shared save must reopen the same stable record for correction and full validation');
 assert.match(html,/RETRY OR CORRECT CONTAINER SAVE/,'the operator must be told that the pending record can be corrected');
-assert.match(html,/save only the Container Number now/,'Milling can save a valid container number before the remaining loading details');
+
 assert.match(html,/Gate Pass remains locked/,'partial container saves must keep Gate Pass printing locked');
-assert.match(html,/function canCompleteShipment[\s\S]{0,700}loadingComplete/,'a shipment cannot complete while any saved container remains partial');
+assert.match(html,/function canCompleteShipment[\s\S]{0,700}containerLoadingComplete/,'a shipment cannot complete while any saved container remains partial');
 assert.match(html,/SHIPMENT: \$\{escHtml\(x\._ttShipmentId[\s\S]{0,300}CONTRACT: \$\{escHtml\(x\.contractRef[\s\S]{0,300}LOT: \$\{escHtml\(x\.ref/,'selected Milling loading instructions must show the exact shipment, contract, and lot identity');
+const shipment={id:1,status:'Open',totalContainers:10,bagsPerContainer:560,containers:[],audit:[]};
+const field=(value='')=>({value,checked:false});
+Object.assign(context,{
+  containerCommitPending:null,currentShipment:1,editingContainerId:null,STORE_SHIP:'shipments',
+  get:()=>[shipment],defaultShipments:()=>[],set:()=>{},clearContainerFeedback:()=>{},
+  window:{},document:{getElementById:()=>null},localStorage:{getItem:()=>null},
+  containerExists:number=>shipment.containers.some(row=>row.container===number),
+  TT_COMMODITY_FLOW:{isLooseBulk:()=>false,isCorn:()=>false},
+  formatTruckNo:value=>value,validTruckNo:value=>value==='PT-1061',
+  contNo:field('MRSU112925-7'),contDate:field('2026-12-02'),contTruck:field('PT-1061'),
+  contSeal:field(),contBags:field('560'),contWeight:field('27980'),contDriver:field(),
+  contPhone:field(),emptyBagTick:field(),emptyBagQty:field(),shortShipment:field(),
+  lastContainerShortWrap:{classList:{contains:()=>true}},
+  toggleEmpty:()=>{},updateLastContainerUI:()=>{},showContainerFeedback:message=>assert.fail(message),
+  today:()=> '2026-12-03',nowText:()=> '2026-12-03 14:17',syncContainerToExport:()=>{},
+  confirmContainerSharedSave:()=>{context.containerCommitPending=null}
+});
+function runSource(from,to){
+  const begin=html.indexOf('function '+from+'('),finish=html.indexOf('function '+to+'(',begin);
+  assert.ok(begin>=0&&finish>begin);
+  vm.runInNewContext(html.slice(begin,finish),context);
+}
+runSource('shipmentAskedBags','renderShipments');
+runSource('saveContainerOnly','printLastSavedGate');
+runSource('editContainer','openCompletionBox');
+assert.equal(context.validContainer('MRSU112925-7'),true);
+context.saveContainerOnly();
+assert.equal(shipment.containers.length,1);
+const saved=shipment.containers[0];
+assert.equal(saved.loadingComplete,false);
+assert.equal(saved.gate,'');
+assert.equal(context.shipmentLoadedBags(shipment),0,'draft bags are excluded from loading totals');
+assert.equal(context.shipmentLoadedWeight(shipment),0,'draft weight is excluded from stock movement');
+assert.equal(context.canCompleteShipment(shipment),false);
+context.contTruck.value=context.contWeight.value=context.contBags.value=context.contDate.value='';
+context.showContainerFeedback=(_message,type)=>assert.equal(type,'success');
+context.editContainer(saved.id);
+assert.equal(context.contDate.value,'2026-12-02');
+assert.equal(context.contTruck.value,'PT-1061');
+assert.equal(context.contWeight.value,27980);
+assert.equal(context.contBags.value,560);
+context.contSeal.value='S1234';
+context.saveContainerOnly();
+assert.equal(shipment.containers.length,1);
+assert.equal(saved.loadingComplete,true);
+assert.equal(saved.gate,'EGP-001');
+assert.equal(saved.pendingLoading,undefined);
+assert.equal(context.shipmentLoadedBags(shipment),560);
+assert.equal(context.shipmentLoadedWeight(shipment),27980);
+
 console.log('PASS milling container audit: ISO identity, partial-save gate lock, canonical persistence, and failed-save correction are enforced');
