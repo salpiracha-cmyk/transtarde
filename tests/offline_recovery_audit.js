@@ -13,7 +13,7 @@ assert.doesNotMatch(modulePhp + accounts + exportsJs, /offline-outbox\.js|TT_OFF
 assert.doesNotMatch(modulePhp, /deleteDatabase\(/, 'old browser data is never erased on page load');
 assert.doesNotMatch(modulePhp, /timer=setTimeout\(flush,180\)/, 'typing does not trigger server saves');
 assert.match(modulePhp, /function saveNow\(\)/, 'Milling and Exports retain acknowledged saves');
-assert.match(modulePhp, /settleCommits\(message\)/, 'failed saves reject the awaiting action');
+assert.match(modulePhp, /settleCommits\(message,key\)/, 'failed saves reject the awaiting action');
 assert.match(exportsJs, /document\.getElementById\('nextStep'\)\.onclick=async/, 'Sales Contract Next waits for confirmation');
 assert.match(exportsJs, /await shared\.saveNow\(\)/, 'Start Shipment waits for confirmation');
 assert.match(exportsJs, /async function directPrint\([\s\S]*?await window\.TT_SHARED_SYNC\.saveNow\(\)/, 'printing waits for the server');
