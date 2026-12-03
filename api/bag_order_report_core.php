@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/bag_receipt_quantities.php';
+require_once __DIR__.'/bag_acceptance_core.php';
 
 /** Read-only order/receipt projection. Invoice dates are never receipt dates. */
 function bor_date(mixed $value):string {
@@ -43,9 +44,11 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
     $lineIndex=[];
     foreach($millOrders as $order){
         if(!is_array($order)||($order['_ttBridge']??'')!=='exports'||empty($order['poNo']))continue;
-        $parts=explode('|',(string)($order['_ttBridgeId']??''));$n=end($parts);
-        if(!ctype_digit((string)$n)||(int)$n<1)continue;
-        $key=(string)$order['poNo'].'|L'.(int)$n;$lineIndex[$key][]=$order;
+        $owner=(string)($order['entity']??$order['bagReceiptScope']['entity']??'');
+        if($owner!==''&&$owner!==$entity)continue;
+        $lineKey=bqa_mill_line_key($order);
+        if($lineKey==='')continue;
+        $key=(string)$order['poNo'].'|'.$lineKey;$lineIndex[$key][]=$order;
     }
     foreach($orders as $po){
         if(!is_array($po)||($po['entity']??'TTI')!==$entity)continue;

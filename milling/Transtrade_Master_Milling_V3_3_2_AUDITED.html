@@ -873,7 +873,7 @@ paymentTypeChanged();render();
 <div id="emptyBagBox" class="r3 hidden" style="margin-top:11px"><div><label>Empty Bags Quantity</label><input id="emptyBagQty" type="text" inputmode="decimal"></div></div>
 <div id="lastContainerShortWrap" class="card hidden" style="margin-top:11px"><h3>Last Container — Short Shipment</h3><label style="display:flex;gap:8px;align-items:center"><input id="shortShipment" type="checkbox" style="width:auto" onchange="validateManualShortShipment()"> Short Shipment</label><div class="sub">Use only when final cumulative bags loaded are below Export's instructed bags.</div></div>
 <div class="actions"><button class="ok" id="saveContainerBtn" onclick="saveContainerOnly()">Save Container</button><button id="printSavedGateBtn" class="sec" onclick="printLastSavedGate()" disabled>Print Gate Pass</button></div><div id="containerFeedback" class="note hidden" role="status" aria-live="polite" style="margin-top:10px"></div><div class="note">Save a valid container number and any loading details you have. Complete and save the required details to unlock the Gate Pass.</div></div>
-<div class="card"><h3>Saved Containers</h3><table class="mill-mobile-rows"><thead><tr><th>#</th><th>Container</th><th>Seal</th><th>Truck</th><th>Driver</th><th>Weight Kg</th><th>Bags</th><th>Empty Bags</th><th>Gate Pass</th><th>Edit</th></tr></thead><tbody id="containerTable"></tbody></table>
+<div class="card"><h3>Saved Containers</h3><button type="button" class="sec hidden" data-sync-native-loading>Sync saved containers to Exports</button><p data-native-loading-status role="status" hidden></p><table class="mill-mobile-rows"><thead><tr><th>#</th><th>Container</th><th>Seal</th><th>Truck</th><th>Driver</th><th>Weight Kg</th><th>Bags</th><th>Empty Bags</th><th>Gate Pass</th><th>Edit</th></tr></thead><tbody id="containerTable"></tbody></table>
 <div class="note" style="margin-top:12px">Weighbridge weight reduces finished-rice stock. Required empty bags must be assigned before completion. Completion details flow to Export.</div></div>
 <div id="completionBox" class="card hidden" style="margin-top:12px">
 <h3>Confirm Physical Loading Complete</h3>
@@ -1775,7 +1775,7 @@ async function confirmContainerSharedSave(pending){
  let exportWarning='';
  try{
   if(!window.TT_SHARED_SYNC?.saveContainerLoading)throw new Error('Server saving is unavailable. Reload Milling before saving.');
-  await window.TT_SHARED_SYNC.saveContainerLoading();
+  await window.TT_SHARED_SYNC.saveContainerLoading(pending.s._ttBridge==='exports'&&!TT_COMMODITY_FLOW.isCorn(pending.s)?pending.s.id:undefined);
  }catch(error){
   if(!error.sourceConfirmed){
    containerSaveInFlight=false;
@@ -1785,7 +1785,7 @@ async function confirmContainerSharedSave(pending){
    showContainerFeedback(error.message||'Container save could not be confirmed. Retry the same container.');
    return;
   }
-  exportWarning='Container saved in Milling. The Exports update could not be confirmed.';
+  exportWarning='Container saved in Milling. '+(error.message||'Retry with Sync saved containers to Exports.');
  }
  containerSaveInFlight=false;
  if(containerCommitPending!==pending)return;
@@ -1925,13 +1925,32 @@ function saveContainerOnly(){
   (loadingComplete?' ; Gate Pass ready; loading/container details sent to Export':' ; container number sent to Export; Gate Pass locked pending loading details'),
   time:nowText(),before,after:before?JSON.parse(JSON.stringify(c)):undefined});
  set(STORE_SHIP,a);
- syncContainerToExport(s,c);
+ if(s._ttBridge!=='exports'||corn)syncContainerToExport(s,c);
  containerCommitPending={s,c,before,issue:loadingComplete?'':'Container saved. '+issue};
  confirmContainerSharedSave(containerCommitPending);
 }
 function printLastSavedGate(){if(!lastSavedGate)return showContainerFeedback('Save a container first.');printGate(lastSavedGate.c,lastSavedGate.s)}
 function printGate(c,s){return window.TT_GATE_PASS.print(STORE_SHIP,s,c,(s.containers||[]).indexOf(c))}
-function renderContainers(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;containerTable.innerHTML=s.containers.length?s.containers.map((c,i)=>{let complete=containerLoadingComplete(c);return `<tr><td data-label="#">${i+1}</td><td data-label="Container">${escHtml(c.container)}</td><td data-label="Seal">${escHtml(c.seal||'Pending')}</td><td data-label="Truck">${escHtml(c.truck||'Pending')}</td><td data-label="Driver">${escHtml(c.driver||'')}</td><td data-label="Weight (kg)">${complete?escHtml(c.weight):'Pending'}</td><td data-label="Bags">${complete?escHtml(c.bags):'Pending'}${c.shortShipment?' <span class="badge">Short Shipment</span>':''}</td><td data-label="Empty bags">${complete?escHtml(c.empty):'—'}</td><td data-label="Gate pass">${complete?`<button class="sec" onclick="printGateById(${Number(c.id)||0})">${escHtml(c.gate)}</button>`:'<span class="badge">Gate Pass Locked</span>'}</td><td data-label="Edit">${s.status==='Completed'?'<span class="badge">Locked</span>':`<button class="sec" onclick="editContainer(${Number(c.id)||0})">Edit</button>`}</td></tr>`}).join(''):'<tr><td colspan="10">No containers entered yet.</td></tr>';updateLastContainerUI();updateContainerSaveAvailability(s)}
+function renderContainers(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;containerTable.innerHTML=s.containers.length?s.containers.map((c,i)=>{let complete=containerLoadingComplete(c);return `<tr><td data-label="#">${i+1}</td><td data-label="Container">${escHtml(c.container)}</td><td data-label="Seal">${escHtml(c.seal||'Pending')}</td><td data-label="Truck">${escHtml(c.truck||'Pending')}</td><td data-label="Driver">${escHtml(c.driver||'')}</td><td data-label="Weight (kg)">${complete?escHtml(c.weight):'Pending'}</td><td data-label="Bags">${complete?escHtml(c.bags):'Pending'}${c.shortShipment?' <span class="badge">Short Shipment</span>':''}</td><td data-label="Empty bags">${complete?escHtml(c.empty):'—'}</td><td data-label="Gate pass">${complete?`<button class="sec" onclick="printGateById(${Number(c.id)||0})">${escHtml(c.gate)}</button>`:'<span class="badge">Gate Pass Locked</span>'}</td><td data-label="Edit">${s.status==='Completed'?'<span class="badge">Locked</span>':`<button class="sec" onclick="editContainer(${Number(c.id)||0})">Edit</button>`}</td></tr>`}).join(''):'<tr><td colspan="10">No containers entered yet.</td></tr>';updateLastContainerUI();updateContainerSaveAvailability(s);
+ const syncButton=containerTable.closest('.card')?.querySelector('[data-sync-native-loading]');
+ if(syncButton){
+  const available=s._ttBridge==='exports'&&!TT_COMMODITY_FLOW.isCorn(s)&&s.containers.length>0;
+  syncButton.classList.toggle('hidden',!available);
+  if(available)syncButton.onclick=()=>syncNativeLoading(s,syncButton);
+ }
+}
+async function syncNativeLoading(shipment,button){
+ const status=button.parentElement.querySelector('[data-native-loading-status]');
+ status.hidden=false;
+ status.textContent='Checking the saved Exports lot…';
+ button.disabled=true;
+ try{
+  await window.TT_SHARED_SYNC.syncSavedContainerLoading(shipment.id);
+  status.textContent='Saved containers confirmed in Exports.';
+ }catch(error){
+  status.textContent=error.message||'The saved containers could not be synced. Please retry.';
+ }finally{button.disabled=false;}
+}
 function printGateById(cid){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment),c=s?.containers.find(x=>x.id===cid);if(c)printGate(c,s)}
 function editContainer(cid){
  const s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment),c=s?.containers.find(x=>x.id===cid);

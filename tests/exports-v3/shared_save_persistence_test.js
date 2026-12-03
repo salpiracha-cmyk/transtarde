@@ -93,6 +93,46 @@ function fixture({quota=false,initial='{"shipments":[]}',moduleId='exports'}={})
  assert.equal(f.c.localStorage.getItem(bagOrders),'[{"id":"stale-bag-order"}]');
  console.log('PASS container saves ignore stale bag writes and report a confirmed Milling save separately from Exports');
 
+ const storedContainer={id:1,container:'ABCD123456-7',seal:'S1',bags:560,weight:28084,truck:'TR-1',gate:'EGP-001'};
+ const native={id:101,_ttBridge:'exports',_ttShipmentId:'lot-main',_ttLotId:'C1/L01',contractRef:'C1',brand:'TEST',containers:[storedContainer]};
+ const freshRoot={contracts:[{ref:'C1',packings:[{brand:'TEST',size:50,tare:110}]}],shipments:[
+  {id:'lot-main',kind:'lot',contractRef:'C1',lotId:'C1/L01',containers:1,plannedQty:28,millActuals:[
+   {number:storedContainer.container,seal:'',bags:0,netKg:28000,millNetKg:0,contributions:[{id:'TTI|lot-main|ABCD123456-7|TEST|',bags:0,netKg:0}]}]},
+  {id:'other',kind:'lot',contractRef:'C1',lotId:'C1/L02',completed:true}
+ ],alerts:[{id:'kept-alert',message:'unchanged'}]};
+ const snapshot=(root,version)=>({ok:true,values:{[STORE]:JSON.stringify(root),tt30ship:JSON.stringify([native])},meta:{[STORE]:{version}}});
+ f=fixture({moduleId:'milling'});
+ const stagedBag='[{"id":"independent-bag"}]';
+ f.c.localStorage.setItem(bagOrders,stagedBag);
+ const stagedRoot=JSON.stringify({shipments:[{id:'independent'}]});
+ f.c.localStorage.setItem(STORE,stagedRoot);
+ p=f.c.TT_SHARED_SYNC.syncSavedContainerLoading(native.id);
+ assert.equal(f.requests.length,1);assert.equal(f.requests[0].body,null);
+ f.requests[0].resolve({ok:true,json:async()=>snapshot(freshRoot,12)});await tick();
+ let request=f.requests[1].body;
+ assert.equal(request.baseVersion,12);
+ let payload=JSON.parse(request.value);
+ assert.deepEqual(payload.shipments[1],freshRoot.shipments[1]);assert.deepEqual(payload.alerts,freshRoot.alerts);
+ let repaired=payload.shipments[0].millActuals[0];
+ assert.equal(repaired.millNetKg,28084);assert.equal(repaired.bags,560);assert.equal(repaired.seal,'S1');
+ f.requests[1].resolve({ok:false,json:async()=>({ok:false,conflict:true})});await tick();
+ f.requests[2].resolve({ok:true,json:async()=>snapshot(freshRoot,13)});await tick();
+ assert.equal(f.requests[3].body.baseVersion,13);
+ f.ack(3,f.requests[3].body.value);await assert.rejects(p,/Retry|retry/);
+ // A real acknowledgement is at or beyond the version used for the write.
+ p=f.c.TT_SHARED_SYNC.syncSavedContainerLoading(native.id);
+ f.requests[4].resolve({ok:true,json:async()=>snapshot(freshRoot,13)});await tick();
+ f.requests[5].resolve({ok:true,json:async()=>({ok:true,keyVersion:14,value:f.requests[5].body.value})});
+ await p;
+ assert.equal(f.c.localStorage.getItem(bagOrders),stagedBag);
+ assert.equal(f.c.localStorage.getItem(STORE),stagedRoot,'Unrelated pending Export projection is retained');
+ assert.equal(JSON.parse(f.c.TT_SHARED_SYNC.readCommitted(STORE)).shipments[0].millActuals[0].millNetKg,28084);
+ p=f.c.TT_SHARED_SYNC.syncSavedContainerLoading(native.id);
+ f.requests[6].resolve({ok:true,json:async()=>snapshot(payload,14)});await p;
+ assert.equal(f.requests.length,7,'A confirmed existing handoff does not write a duplicate');
+ console.log('PASS saved native loading repairs the exact Export lot, rebases over a version conflict and verifies a no-op without resending the Mill record');
+
+
  f=fixture();f.c.localStorage.setItem('tt40exportreceipts','[{"id":"CACHE"}]');await f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,0);assert.equal(f.c.localStorage.getItem('tt40exportreceipts'),'[{"id":"CACHE"}]');console.log('PASS Accounts receipt projection remains local and never enters shared write queue');
  f=fixture();f.c.localStorage.setItem('tt30bags','[{"id":"B1"}]');f.c.localStorage.setItem(STORE,a);p=f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.key,STORE);f.ack(0);await tick();assert.equal(f.requests.length,2);assert.equal(f.requests[1].body.key,'tt30bags');f.ack(1);await p;console.log('PASS Export root acknowledges before dependent bridge writes');
  f=fixture({moduleId:'milling'});f.c.localStorage.setItem('tt39localsales','[]');await f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,0);
