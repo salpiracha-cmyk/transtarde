@@ -40,5 +40,5 @@ check(json_encode([$orders,$mill,$physical,$events])===$sourceBefore,'Dispositio
 $old=$originalOrders[0];$old['issuedAt']='2026-08-01';$r=bor_report([$old],[$mill[0]],$physical,'TTI',['from'=>'2026-09-01','to'=>'2026-09-30','basis'=>'activity'],$events);check(count($r['rows'])===1,'Return-only activity for an older PO remains visible');
 $invalid=$events;$invalid[0]['qty']=900;try{bor_report([$old],[$mill[0]],$physical,'TTI',['from'=>'2026-09-01','to'=>'2026-09-30'],$invalid);throw new RuntimeException('Invalid return history must refuse');}catch(DomainException){}
 $r=bor_report([$originalOrders[0]],[array_replace($mill[0],['poLineKey'=>'L1','_ttBridgeId'=>'contract|1|packing','received'=>600])],[$receipts[0]],'TTI',['from'=>'2026-09-01','to'=>'2026-09-30','basis'=>'activity']);
-check($r['rows'][0]['receivedCurrent']===600.0,'Explicit saved PO line matches a receipt even when the bridge ID has a packing suffix');
+check($r['rows'][0]['receivedInPeriod']===600.0,'Explicit saved PO line matches a receipt even when the bridge ID has a packing suffix');
 echo "PASS bag order report: company/brand/type/size/supplier/PO filters, order versus receipt dates, cohorts, cutoff, undated balances, duplicate receipt protection and read-only sources\n";
