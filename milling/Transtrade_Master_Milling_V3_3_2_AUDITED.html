@@ -1748,7 +1748,17 @@ function shipmentLoadedWeight(s){return (s.containers||[]).reduce((a,c)=>a+(+c.w
 function renderShipments(){let a=get(STORE_SHIP,defaultShipments());shipmentBody.innerHTML=a.map(x=>{let loaded=(x.containers||[]).filter(containerLoadingComplete).length,left=Math.max(0,(+x.totalContainers||0)-loaded),loadingStatus=left?'Loading':'Loading Complete';return `<tr class="clickrow" data-shipment-id="${Number(x.id)||0}" data-loading-search="${escHtml([x.contractRef,x.ref,x.lotRef,...(x.containers||[]).map(c=>c.container)].filter(Boolean).join(' '))}" onclick="selectShipment(${Number(x.id)||0})"><td data-label="Brand"><b>${escHtml(x.brand)}</b></td><td>${x.status==='Completed'?'<span class="badge good">Completed</span>':`<button class="sec" onclick="event.stopPropagation();openCompletionBox(${Number(x.id)||0})" ${canCompleteShipment(x)?'':'disabled'}>Complete Shipment</button>`}</td><td data-label="Shipping line">${escHtml(x.shipping)}</td><td data-label="Total containers">${escHtml(x.totalContainers)}</td><td data-label="Bags / container">${escHtml(x.bagsPerContainer)}</td><td data-label="Inspection company">${escHtml(x.inspection)}</td><td data-label="DPP">${escHtml(x.dpp)}</td><td data-label="Empty bags">${escHtml(x.emptyRequired)}</td><td data-label="Loaded"><b>${loaded}</b></td><td data-label="Containers left"><b>${left}</b></td><td data-label="Status"><span class="badge${left?'':' good'}">${loadingStatus}</span></td></tr>${currentShipment===x.id?`<tr><td colspan="11"><div id="inlineShipment_${Number(x.id)||0}" class="card" style="margin:10px 0"></div></td></tr>`:''}`}).join('');if(currentShipment){let x=a.find(s=>s.id===currentShipment);let host=document.getElementById('inlineShipment_'+currentShipment);if(host&&x){host.innerHTML=shipmentDetail.innerHTML;shipmentDetail.classList.add('hidden');shipmentTitle=host.querySelector('#shipmentTitle');instructionBanner=host.querySelector('#instructionBanner');containerTable=host.querySelector('#containerTable');contDate=host.querySelector('#contDate');contNo=host.querySelector('#contNo');contTruck=host.querySelector('#contTruck');contWeight=host.querySelector('#contWeight');contBags=host.querySelector('#contBags');contSeal=host.querySelector('#contSeal');contDriver=host.querySelector('#contDriver');contPhone=host.querySelector('#contPhone');emptyBagTick=host.querySelector('#emptyBagTick');emptyBagBox=host.querySelector('#emptyBagBox');emptyBagQty=host.querySelector('#emptyBagQty');lastContainerShortWrap=host.querySelector('#lastContainerShortWrap');shortShipment=host.querySelector('#shortShipment');printSavedGateBtn=host.querySelector('#printSavedGateBtn');completionBox=host.querySelector('#completionBox');if(contDate&&!contDate.value)contDate.value=today();let emptyLoaded=x.containers.reduce((a,c)=>a+(+c.empty||0),0);shipmentTitle.textContent=(x.contractRef||'NO CONTRACT')+' · '+(x.ref||'NO LOT')+' — '+x.brand;instructionBanner.innerHTML=`<b>SHIPMENT: ${escHtml(x._ttShipmentId||'Not supplied')}</b> &nbsp; | &nbsp; <b>CONTRACT: ${escHtml(x.contractRef||'Not supplied')}</b> &nbsp; | &nbsp; <b>LOT: ${escHtml(x.ref||'Not supplied')}</b> &nbsp; | &nbsp; <b>BRAND: ${escHtml(x.brand)}</b> &nbsp; | &nbsp; Shipping Line: ${escHtml(x.shipping)} &nbsp; | &nbsp; Containers: ${escHtml(x.totalContainers)} &nbsp; | &nbsp; Bags/Container: ${escHtml(x.bagsPerContainer)} &nbsp; | &nbsp; Inspection: ${escHtml(x.inspection)} &nbsp; | &nbsp; DPP: ${escHtml(x.dpp)} &nbsp; | &nbsp; Empty Bags: ${escHtml(x.emptyRequired)}${emptyLoaded?` — ${emptyLoaded} already assigned`:''}`;renderContainers();updateLastContainerUI()}}}
 function updateCornWeightFields(){const s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment),corn=TT_COMMODITY_FLOW.isCorn(s),basis=document.getElementById('contWeightBasis')?.value||'COMMODITY_NET';document.getElementById('cornWeightFields')?.classList.toggle('hidden',!corn);document.querySelectorAll('[data-corn-packed]').forEach(x=>x.classList.toggle('hidden',basis==='COMMODITY_NET'));document.getElementById('cornVehicleTare')?.classList.toggle('hidden',basis!=='VEHICLE_GROSS');if(window.contBags){contBags.closest('div')?.classList.toggle('hidden',TT_COMMODITY_FLOW.isLooseBulk(s))}}
 function selectShipment(id){if(currentShipment===id){currentShipment=null;hideCompletionBox();renderShipments();return}currentShipment=id;hideCompletionBox();renderShipments();updateCornWeightFields();window.TT_FORM_VIEWPORT?.open(document.getElementById('inlineShipment_'+id))}
-let lastSavedGate=null,editingContainerId=null,containerCommitPending=null;
+let lastSavedGate=null,editingContainerId=null,containerCommitPending=null,containerSaveInFlight=false;
+function updateContainerSaveAvailability(shipment){
+ const button=contNo.closest('[id^="inlineShipment_"]')?.querySelector('#saveContainerBtn');
+ if(!button)return;
+ const full=shipment.containers.length>=shipment.totalContainers;
+ const addingAtCapacity=full&&!editingContainerId&&!containerCommitPending;
+ const locked=shipment.status==='Completed';
+ button.disabled=containerSaveInFlight||locked||addingAtCapacity;
+ button.classList.toggle('blocked',locked||addingAtCapacity);
+ button.title=locked?'Completed shipment is locked.':addingAtCapacity?'Use Edit on a saved container. Adding another requires a revised Export instruction.':'';
+}
 function toggleEmpty(){emptyBagBox.classList.toggle('hidden',!emptyBagTick.checked);if(!emptyBagTick.checked)emptyBagQty.value=''}
 function updateLastContainerUI(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;updateCornWeightFields();let last=!TT_COMMODITY_FLOW.isLooseBulk(s)&&s.containers.filter(c=>c.id!==editingContainerId&&containerLoadingComplete(c)).length+1===s.totalContainers;lastContainerShortWrap.classList.toggle('hidden',!last);if(!last&&window.shortShipment)shortShipment.checked=false}
 function checkBagShortage(){updateLastContainerUI()}
@@ -1759,6 +1769,7 @@ function clearContainerFeedback(){let box=document.getElementById('containerFeed
 function showContainerFeedback(message,type='error'){if(document.getElementById('local')?.classList.contains('active')&&!document.getElementById('exporterSaleWrap')?.classList.contains('hidden')){let local=document.getElementById('exLoadFeedback');if(!local){const table=document.getElementById('exContainerTable')?.closest('table');if(table){local=document.createElement('p');local.id='exLoadFeedback';local.setAttribute('role','alert');table.before(local);}}if(local){local.hidden=false;local.textContent=message;local.style.color=type==='success'?'#17803d':'#b42318';local.style.fontWeight='600';return;}}let box=document.getElementById('containerFeedback');if(!box){showNonBlockingMessage(message);return}box.classList.remove('hidden');box.textContent=message;let good=type==='success';box.style.borderColor=good?'#17803d':'#b42318';box.style.background=good?'#eefbf3':'#fff1f0';box.style.color=good?'#0c6b31':'#8f1d15';box.scrollIntoView({block:'nearest',behavior:'smooth'})}
 async function confirmContainerSharedSave(pending){
  const button=document.getElementById('saveContainerBtn');
+ containerSaveInFlight=true;
  if(button){button.disabled=true;button.textContent='SAVING…'}
  showContainerFeedback('Saving container…','success');
  let exportWarning='';
@@ -1767,12 +1778,16 @@ async function confirmContainerSharedSave(pending){
   await window.TT_SHARED_SYNC.saveContainerLoading();
  }catch(error){
   if(!error.sourceConfirmed){
-   if(button){button.disabled=false;button.textContent='RETRY OR CORRECT CONTAINER SAVE'}
+   containerSaveInFlight=false;
+   const retryButton=contNo.closest('[id^="inlineShipment_"]')?.querySelector('#saveContainerBtn');
+   if(retryButton)retryButton.textContent='RETRY OR CORRECT CONTAINER SAVE';
+   updateContainerSaveAvailability(pending.s);
    showContainerFeedback(error.message||'Container save could not be confirmed. Retry the same container.');
    return;
   }
   exportWarning='Container saved in Milling. The Exports update could not be confirmed.';
  }
+ containerSaveInFlight=false;
  if(containerCommitPending!==pending)return;
  containerCommitPending=null;
  lastSavedGate=pending.c.loadingComplete?{c:pending.c,s:pending.s}:null;
@@ -1841,6 +1856,7 @@ async function refreshSharedExportInstructions(manual=true){
  finally{if(request===loadingViewRequest)button.disabled=false;}
 }
 function saveContainerOnly(){
+ if(containerSaveInFlight)return;
  if(containerCommitPending){
   const pending=containerCommitPending;
   if(currentShipment!==pending.s.id||containerIdentity(contNo.value)!==containerIdentity(pending.c.container)){
@@ -1915,11 +1931,11 @@ function saveContainerOnly(){
 }
 function printLastSavedGate(){if(!lastSavedGate)return showContainerFeedback('Save a container first.');printGate(lastSavedGate.c,lastSavedGate.s)}
 function printGate(c,s){return window.TT_GATE_PASS.print(STORE_SHIP,s,c,(s.containers||[]).indexOf(c))}
-function renderContainers(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;containerTable.innerHTML=s.containers.length?s.containers.map((c,i)=>{let complete=containerLoadingComplete(c);return `<tr><td data-label="#">${i+1}</td><td data-label="Container">${escHtml(c.container)}</td><td data-label="Seal">${escHtml(c.seal||'Pending')}</td><td data-label="Truck">${escHtml(c.truck||'Pending')}</td><td data-label="Driver">${escHtml(c.driver||'')}</td><td data-label="Weight (kg)">${complete?escHtml(c.weight):'Pending'}</td><td data-label="Bags">${complete?escHtml(c.bags):'Pending'}${c.shortShipment?' <span class="badge">Short Shipment</span>':''}</td><td data-label="Empty bags">${complete?escHtml(c.empty):'—'}</td><td data-label="Gate pass">${complete?`<button class="sec" onclick="printGateById(${Number(c.id)||0})">${escHtml(c.gate)}</button>`:'<span class="badge">Gate Pass Locked</span>'}</td><td data-label="Edit">${s.status==='Completed'?'<span class="badge">Locked</span>':`<button class="sec" onclick="editContainer(${Number(c.id)||0})">Edit</button>`}</td></tr>`}).join(''):'<tr><td colspan="10">No containers entered yet.</td></tr>';updateLastContainerUI()}
+function renderContainers(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;containerTable.innerHTML=s.containers.length?s.containers.map((c,i)=>{let complete=containerLoadingComplete(c);return `<tr><td data-label="#">${i+1}</td><td data-label="Container">${escHtml(c.container)}</td><td data-label="Seal">${escHtml(c.seal||'Pending')}</td><td data-label="Truck">${escHtml(c.truck||'Pending')}</td><td data-label="Driver">${escHtml(c.driver||'')}</td><td data-label="Weight (kg)">${complete?escHtml(c.weight):'Pending'}</td><td data-label="Bags">${complete?escHtml(c.bags):'Pending'}${c.shortShipment?' <span class="badge">Short Shipment</span>':''}</td><td data-label="Empty bags">${complete?escHtml(c.empty):'—'}</td><td data-label="Gate pass">${complete?`<button class="sec" onclick="printGateById(${Number(c.id)||0})">${escHtml(c.gate)}</button>`:'<span class="badge">Gate Pass Locked</span>'}</td><td data-label="Edit">${s.status==='Completed'?'<span class="badge">Locked</span>':`<button class="sec" onclick="editContainer(${Number(c.id)||0})">Edit</button>`}</td></tr>`}).join(''):'<tr><td colspan="10">No containers entered yet.</td></tr>';updateLastContainerUI();updateContainerSaveAvailability(s)}
 function printGateById(cid){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment),c=s?.containers.find(x=>x.id===cid);if(c)printGate(c,s)}
 function editContainer(cid){
  const s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment),c=s?.containers.find(x=>x.id===cid);
- if(!c||s.status==='Completed')return;
+ if(!c||s.status==='Completed'||containerSaveInFlight)return;
  window.ttContainerEditSnapshot=JSON.parse(JSON.stringify(c));
  editingContainerId=c.id;
  const fields=c.pendingLoading||c;
@@ -1942,7 +1958,9 @@ function editContainer(cid){
  toggleEmpty();
  updateLastContainerUI();
  if(!lastContainerShortWrap.classList.contains('hidden'))shortShipment.checked=!!fields.shortShipment;
+ updateContainerSaveAvailability(s);
  showContainerFeedback('Update the loading details and select Save Container.','success');
+ window.TT_FORM_VIEWPORT?.open(contNo.closest('.card'));
 }
 function canCompleteShipment(s){if(!s||s.status==='Completed'||!s.containers.length)return false;if(s.containers.length!==s.totalContainers)return false;if(s.containers.some(c=>{let complete=containerLoadingComplete(c);return !c.container||!complete||!c.seal||!c.truck||!(+c.weight>0)||(!TT_COMMODITY_FLOW.isLooseBulk(s)&&!(+c.bags>0))}))return false;return true}
 function openCompletionBox(id){
