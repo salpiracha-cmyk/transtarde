@@ -177,16 +177,40 @@ $sharedBootstrap = <<<'HTML'
     applying=false;revision=Math.max(revision,incoming);window.TRANSTRADE_SERVER_NOW_ISO=data.serverNow||window.TRANSTRADE_SERVER_NOW_ISO;
     if(changed.length&&!initial&&!explicitOutsideRefresh){if(changed.some(key=>!['tt30queue','tt30slips','tt30directoralerts','tt37arrivalaudit'].includes(key)))bridge();notifyRemote(changed)}
   }
-  function settleCommits(error=''){
-    if(!error&&(inFlight.size||pending.size))return;
-    const waiters=commitWaiters.splice(0);for(const w of waiters){clearTimeout(w.timer);const failure=error||(w.intent&&receipts.get(w.intent.key)!==w.intent.value?'The intended change was not confirmed. Reload and review before retrying.':'');failure?w.reject(new Error(failure)):w.resolve({ok:true,revision})}
+  function settleCommits(error='',failedKey=''){
+    for(const w of [...commitWaiters]){
+      if(error&&w.keys&&failedKey&&!w.keys.has(failedKey))continue;
+      const outstanding=w.keys?[...w.keys].some(key=>inFlight.has(key)||pending.has(key)):inFlight.size||pending.size;
+      if(!error&&outstanding)continue;
+      commitWaiters.splice(commitWaiters.indexOf(w),1);
+      clearTimeout(w.timer);
+      const confirmed=!w.intent||receipts.get(w.intent.key)===w.intent.value;
+      const failure=error||(!confirmed?'The intended change was not confirmed. Reload and review before retrying.':'');
+      if(failure)w.reject(Object.assign(new Error(failure),{sourceConfirmed:!!w.keys&&!!w.intent&&confirmed}));
+      else w.resolve({ok:true,revision});
+    }
     waiting();
   }
-  function saveNow(){
-    const intent=arguments[0];
+  function saveNow(){return saveSelected(arguments[0],null)}
+  function saveSelected(intent,keys){
     if(intent){if(!allowed(intent.key)||typeof intent.value!=='string'||localStorage.getItem(intent.key)!==intent.value)return Promise.reject(new Error('The staged change no longer matches this action. Review before saving.'));if(receipts.get(intent.key)!==intent.value&&!pending.has(intent.key)&&!inFlight.has(intent.key))queue(intent.key,intent.value)}
-    if(!pending.size&&!inFlight.size)return Promise.resolve({ok:true,revision});
-    return new Promise((resolve,reject)=>{const waiter={resolve,reject,intent,timer:0};waiter.timer=setTimeout(()=>{const i=commitWaiters.indexOf(waiter);if(i>=0){commitWaiters.splice(i,1);if(!commitWaiters.length)waiting();reject(new Error('Save was not confirmed before the connection timed out. Reload and review the server state before retrying.'))}},120000);commitWaiters.push(waiter);waiting();flush()})
+    const outstanding=keys?[...keys].some(key=>pending.has(key)||inFlight.has(key)):pending.size||inFlight.size;
+    if(!outstanding)return Promise.resolve({ok:true,revision});
+    return new Promise((resolve,reject)=>{
+      const waiter={resolve,reject,intent,keys,timer:0};
+      waiter.timer=setTimeout(()=>{
+        const i=commitWaiters.indexOf(waiter);
+        if(i<0)return;
+        commitWaiters.splice(i,1);waiting();
+        reject(Object.assign(new Error('Save was not confirmed before the connection timed out. Reload and review the server state before retrying.'),{sourceConfirmed:!!keys&&receipts.get(intent.key)===intent.value}));
+      },120000);
+      commitWaiters.push(waiter);waiting();flush(true,keys);
+    })
+  }
+  function saveContainerLoading(){
+    if(access.moduleId!=='milling')return Promise.reject(new Error('Open Milling before saving a container.'));
+    const key='tt30ship',value=localStorage.getItem(key);
+    return saveSelected({key,value},new Set([key,EXPORT_STORE]));
   }
   let exportWorkspaceProjection;
   function projectExportWorkspace(value){
@@ -293,23 +317,25 @@ $sharedBootstrap = <<<'HTML'
     const token=legacyToken(key),stored=originalGet.call(localStorage,token);if(stored&&JSON.parse(stored).value===intent.value)originalRemove.call(localStorage,token);
     notifyRemote([key]);return {ok:true};
   }
-  function flush(retry=true){
-    const retryKeys=new Set(failedKeys);if(retry)failedKeys.clear();
+  function flush(retry=true,keys=null){
+    const retryKeys=new Set([...failedKeys].filter(key=>!keys||keys.has(key)));
+    if(retry)retryKeys.forEach(key=>failedKeys.delete(key));
     for(const [key,value] of [...pending]){
+      if(keys&&!keys.has(key))continue;
       // Commit the Export request first; linked deletion writes must be checked
       // against its acknowledged tombstone, never a browser-only deletion.
       if(access.moduleId==='exports'&&key!==EXPORT_STORE&&(pending.has(EXPORT_STORE)||inFlight.has(EXPORT_STORE)||failedKeys.has(EXPORT_STORE)))continue;
       // Linked Mill cash rows are validated against their committed source.
       const cashSource=access.moduleId==='milling'?({'tt30petty':'tt37usedbags','tt33pettyexp':'tt37processingexpenses'}[key]):null;
       if(cashSource&&(pending.has(cashSource)||inFlight.has(cashSource)||failedKeys.has(cashSource)))continue;
-      if(access.moduleId==='milling'&&key===EXPORT_STORE&&['tt30ship','tt35exload','tt30prod','tt35exportersale','tt30bags','tt33bagreceipts','tt35exmill','tt40exinstructions'].some(source=>pending.has(source)||inFlight.has(source)||failedKeys.has(source)))continue;
+      if(access.moduleId==='milling'&&key===EXPORT_STORE&&['tt30ship','tt35exload','tt30prod','tt35exportersale','tt30bags','tt33bagreceipts','tt35exmill','tt40exinstructions'].some(source=>(!keys||keys.has(source))&&(pending.has(source)||inFlight.has(source)||failedKeys.has(source))))continue;
       if(inFlight.has(key)||failedKeys.has(key))continue;
       pending.delete(key);
       const sentBase=Number(queuedBase.get(key)??keyVersions.get(key)??0);
       inFlight.add(key);
       sharedUpload(key,value,sentBase,retryKeys.has(key))
-        .then(async response=>{const result=await response.json();if(response.ok===false&&result.ok)throw new Error('Invalid save response');return result}).then(r=>{inFlight.delete(key);if(r.ok){if(typeof r.value!=='string'||!Number.isInteger(r.keyVersion)||(r.keyVersion<sentBase||(r.keyVersion===sentBase&&!legacySame(r.value,value,key))))throw new Error('Incomplete acknowledgement');if(access.moduleId==='milling'&&['tt30ship','tt35exload','tt40exinstructions','tt39physicalconfirmations'].includes(key)&&!legacySame(r.value,value,key))throw new Error('The physical source facts were not confirmed');revision=Math.max(revision,Number(r.revision||0));keyVersions.set(key,r.keyVersion);receipts.set(key,value);committedValues.set(key,typeof r.value==='string'?r.value:value);if(access.moduleId==='milling'&&access.userId){const token=legacyToken(key),stored=originalGet.call(localStorage,token);if(stored&&JSON.parse(stored).value===value)originalRemove.call(localStorage,token);}if(pending.has(key))queuedBase.set(key,Number(keyVersions.get(key)||0));else queuedBase.delete(key);markSaveState('Saved');if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function')dispatchEvent(new CustomEvent('tt:shared-saved',{detail:{key}}));if(pending.size)flush(false);settleCommits();return}if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=r.conflict?'This record changed elsewhere. Reload and review it before retrying.':(r.error||'The change was not saved.');showSyncError(message,!!r.conflict);settleCommits(message)})
-        .catch(error=>{inFlight.delete(key);if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=error?.recoveryUnavailable?error.message:'The save was not confirmed. Check the connection, then confirm the original save before entering it again.';showSyncError(message);window.TT_MILL_SHARED_RECOVERY?.show();settleCommits(message)});
+        .then(async response=>{const result=await response.json();if(response.ok===false&&result.ok)throw new Error('Invalid save response');return result}).then(r=>{inFlight.delete(key);if(r.ok){if(typeof r.value!=='string'||!Number.isInteger(r.keyVersion)||(r.keyVersion<sentBase||(r.keyVersion===sentBase&&!legacySame(r.value,value,key))))throw new Error('Incomplete acknowledgement');if(access.moduleId==='milling'&&['tt30ship','tt35exload','tt40exinstructions','tt39physicalconfirmations'].includes(key)&&!legacySame(r.value,value,key))throw new Error('The physical source facts were not confirmed');revision=Math.max(revision,Number(r.revision||0));keyVersions.set(key,r.keyVersion);receipts.set(key,value);committedValues.set(key,typeof r.value==='string'?r.value:value);if(access.moduleId==='milling'&&access.userId){const token=legacyToken(key),stored=originalGet.call(localStorage,token);if(stored&&JSON.parse(stored).value===value)originalRemove.call(localStorage,token);}if(pending.has(key))queuedBase.set(key,Number(keyVersions.get(key)||0));else queuedBase.delete(key);markSaveState('Saved');if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function')dispatchEvent(new CustomEvent('tt:shared-saved',{detail:{key}}));if(pending.size)flush(false,keys);settleCommits();return}if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=r.conflict?'This record changed elsewhere. Reload and review it before retrying.':(r.error||'The change was not saved.');showSyncError(message,!!r.conflict);settleCommits(message,key)})
+        .catch(error=>{inFlight.delete(key);if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=error?.recoveryUnavailable?error.message:'The save was not confirmed. Check the connection, then confirm the original save before entering it again.';showSyncError(message);window.TT_MILL_SHARED_RECOVERY?.show();settleCommits(message,key)});
     }
   }
   // Local form changes stay local. Only an explicit final workflow action
@@ -546,7 +572,7 @@ $sharedBootstrap = <<<'HTML'
       return identity?value:true;
     }finally{inFlight.delete(key);saveHolds--;waiting();}
   }
-  window.TT_SHARED_SYNC={deleteMillRecord,recoverLegacy,commitContractChanges,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
+  window.TT_SHARED_SYNC={deleteMillRecord,recoverLegacy,commitContractChanges,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,saveContainerLoading,bridgeContainerLoading:millToExports,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
     if(access.moduleId!=='exports'||!allowed(EXPORT_STORE)||typeof matches!=='function')return false;
     const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'}),snapshot=await response.json();
     const value=snapshot.values?.[EXPORT_STORE],version=snapshot.meta?.[EXPORT_STORE]?.version;

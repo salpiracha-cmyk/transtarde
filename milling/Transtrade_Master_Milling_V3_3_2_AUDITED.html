@@ -1753,11 +1753,38 @@ function toggleEmpty(){emptyBagBox.classList.toggle('hidden',!emptyBagTick.check
 function updateLastContainerUI(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s)return;updateCornWeightFields();let last=!TT_COMMODITY_FLOW.isLooseBulk(s)&&s.containers.filter(c=>c.id!==editingContainerId&&containerLoadingComplete(c)).length+1===s.totalContainers;lastContainerShortWrap.classList.toggle('hidden',!last);if(!last&&window.shortShipment)shortShipment.checked=false}
 function checkBagShortage(){updateLastContainerUI()}
 function validateManualShortShipment(){let s=get(STORE_SHIP,defaultShipments()).find(x=>x.id===currentShipment);if(!s||!shortShipment.checked)return;let total=shipmentLoadedBags(s)-(+s.containers.find(c=>c.id===editingContainerId)?.bags||0)+(+contBags.value||0),asked=shipmentAskedBags(s);if(total>=asked){shortShipment.checked=false;showContainerFeedback('Bags entered are incorrect. Please enter the correct number of bags.')}}
-function syncContainerToExport(s,c){/* Derive the Exports return before the explicit container commit so both shared keys are saved together. */if(s&&c)window.TT_SHARED_SYNC?.bridge?.();return !!(s&&c)}
+function syncContainerToExport(s,c){if(s&&c)window.TT_SHARED_SYNC?.bridgeContainerLoading?.();return !!(s&&c)}
 function clearContainerForm(){['contNo','contTruck','contWeight','contBags','contSeal','contDriver','contPhone','emptyBagQty','contSilicaKg','contKraftKg','contBagTareKg','contVehicleTareKg'].forEach(id=>{let e=document.getElementById(id);if(e){e.value='';e.readOnly=false}});editingContainerId=null;window.ttContainerEditSnapshot=null;if(window.contWeightBasis)contWeightBasis.value='COMMODITY_NET';if(window.emptyBagTick)emptyBagTick.checked=false;if(window.shortShipment)shortShipment.checked=false;if(window.emptyBagBox)emptyBagBox.classList.add('hidden')}
 function clearContainerFeedback(){let box=document.getElementById('containerFeedback');if(!box)return;box.classList.add('hidden');box.textContent='';box.style.borderColor='';box.style.background='';box.style.color=''}
 function showContainerFeedback(message,type='error'){if(document.getElementById('local')?.classList.contains('active')&&!document.getElementById('exporterSaleWrap')?.classList.contains('hidden')){let local=document.getElementById('exLoadFeedback');if(!local){const table=document.getElementById('exContainerTable')?.closest('table');if(table){local=document.createElement('p');local.id='exLoadFeedback';local.setAttribute('role','alert');table.before(local);}}if(local){local.hidden=false;local.textContent=message;local.style.color=type==='success'?'#17803d':'#b42318';local.style.fontWeight='600';return;}}let box=document.getElementById('containerFeedback');if(!box){showNonBlockingMessage(message);return}box.classList.remove('hidden');box.textContent=message;let good=type==='success';box.style.borderColor=good?'#17803d':'#b42318';box.style.background=good?'#eefbf3':'#fff1f0';box.style.color=good?'#0c6b31':'#8f1d15';box.scrollIntoView({block:'nearest',behavior:'smooth'})}
-async function confirmContainerSharedSave(pending){const button=document.getElementById('saveContainerBtn');if(button){button.disabled=true;button.textContent='SAVING…'}showContainerFeedback('Saving container…','success');try{await(window.TT_SHARED_SYNC?.saveNow?.()||Promise.resolve());if(containerCommitPending!==pending)return;containerCommitPending=null;lastSavedGate=pending.c.loadingComplete?{c:pending.c,s:pending.s}:null;clearContainerForm();currentShipment=pending.s.id;renderShipments();if(printSavedGateBtn)printSavedGateBtn.disabled=!pending.c.loadingComplete;showNonBlockingMessage((pending.before?'Container Correction Saved — ':'Container Saved — ')+pending.c.container+(pending.c.loadingComplete?'; Gate Pass '+pending.c.gate+' Ready':'; Gate Pass remains locked'));if(pending.issue)showContainerFeedback(pending.issue)}catch(error){if(button){button.disabled=false;button.textContent='RETRY OR CORRECT CONTAINER SAVE'}showContainerFeedback(error.message||'Container was not saved. Correct any fields if needed, then save the same pending container again.')}}
+async function confirmContainerSharedSave(pending){
+ const button=document.getElementById('saveContainerBtn');
+ if(button){button.disabled=true;button.textContent='SAVING…'}
+ showContainerFeedback('Saving container…','success');
+ let exportWarning='';
+ try{
+  if(!window.TT_SHARED_SYNC?.saveContainerLoading)throw new Error('Server saving is unavailable. Reload Milling before saving.');
+  await window.TT_SHARED_SYNC.saveContainerLoading();
+ }catch(error){
+  if(!error.sourceConfirmed){
+   if(button){button.disabled=false;button.textContent='RETRY OR CORRECT CONTAINER SAVE'}
+   showContainerFeedback(error.message||'Container save could not be confirmed. Retry the same container.');
+   return;
+  }
+  exportWarning='Container saved in Milling. The Exports update could not be confirmed.';
+ }
+ if(containerCommitPending!==pending)return;
+ containerCommitPending=null;
+ lastSavedGate=pending.c.loadingComplete?{c:pending.c,s:pending.s}:null;
+ clearContainerForm();
+ currentShipment=pending.s.id;
+ renderShipments();
+ if(printSavedGateBtn)printSavedGateBtn.disabled=!pending.c.loadingComplete;
+ const feedback=[exportWarning,pending.issue].filter(Boolean).join(' ');
+ if(feedback)showContainerFeedback(feedback);
+ else showNonBlockingMessage((pending.before?'Container Correction Saved — ':'Container Saved — ')+pending.c.container+
+  (pending.c.loadingComplete?'; Gate Pass '+pending.c.gate+' Ready':'; loading details may be completed later — Gate Pass remains locked'));
+}
 let outsideLoadingView;
 let loadingViewRequest=0;
 function openLoadingView(id){
@@ -1814,12 +1841,19 @@ async function refreshSharedExportInstructions(manual=true){
  finally{if(request===loadingViewRequest)button.disabled=false;}
 }
 function saveContainerOnly(){
- if(containerCommitPending){const pending=containerCommitPending;containerCommitPending=null;currentShipment=pending.s.id;editingContainerId=pending.c.id;const button=document.getElementById('saveContainerBtn');if(button){button.disabled=false;button.textContent='SAVE CORRECTED CONTAINER'}}
+ if(containerCommitPending){
+  const pending=containerCommitPending;
+  if(currentShipment!==pending.s.id||containerIdentity(contNo.value)!==containerIdentity(pending.c.container)){
+   return showContainerFeedback('The save for '+pending.c.container+' is still unconfirmed. Reopen its saved row or retry that number before entering another container.');
+  }
+  editingContainerId=pending.c.id;
+ }
  clearContainerFeedback();let a=get(STORE_SHIP,defaultShipments()),s=a.find(x=>x.id===currentShipment);
  if(!s)return;if(s.status==='Completed')return showContainerFeedback('Completed shipment is locked.');
  let existing=editingContainerId?s.containers.find(x=>x.id===editingContainerId):null;if(existing&&window.ttContainerEditSnapshot&&String(window.ttContainerEditSnapshot.id)===String(existing.id)&&JSON.stringify(existing)!==JSON.stringify(window.ttContainerEditSnapshot)&&!localStorage.getItem('tt_ui_mill_shared_pending_'+window.TT_MODULE_ACCESS?.userId+'_'+STORE_SHIP))return showContainerFeedback('This container changed since it was opened. Reopen its saved row before amending. Your fields are retained.');
  if(!existing&&s.containers.length>=s.totalContainers)return showContainerFeedback('All instructed containers are already saved. Additional loading requires a revised Export instruction.');
  let cn=containerFormat(contNo.value.trim());contNo.value=cn;if(!validContainer(cn)&&(!existing||existing.container!==cn))return showContainerFeedback('Container Number must be a valid ISO 6346 code: 4 letters + 6-digit serial + correct check digit.');
+ if(existing&&containerIdentity(existing.container)!==containerIdentity(cn))return showContainerFeedback('Use a new entry to save a different container number.');
  if(containerExists(cn)&&(!existing||containerIdentity(existing.container)!==containerIdentity(cn)))return showContainerFeedback('This container identity already exists in Milling / Ex-Mill / Exporter loading. Changing only the check digit is not allowed.');
  const bulk=TT_COMMODITY_FLOW.isLooseBulk(s),corn=TT_COMMODITY_FLOW.isCorn(s);
  const value=id=>Number(document.getElementById(id)?.value||0);
@@ -1931,7 +1965,7 @@ async function finalizeShipmentCompletion(){
   const button=document.querySelector('#completionBox button.ok');if(button?.disabled)return;if(button){button.disabled=true;button.textContent='Saving loading completion…'}
   try{
    if(!cornCompletionPending){s.status='Completed';s.completedAt=nowText();s.completionMode='actual-container-weights';s.audit=[...(s.audit||[]),{user:window.TT_MODULE_ACCESS?.user||'Mill User',action:'Corn loading completed using actual container net weights; no milling or stock adjustment.',time:nowText()}];cornCompletionPending={shipmentId:s.id};set(STORE_SHIP,records);syncContainerToExport(s,s.containers[0]);}
-   await(window.TT_SHARED_SYNC?.saveNow?.()||Promise.reject(new Error('Server saving is unavailable.')));cornCompletionPending=null;hideCompletionBox();renderShipments();showNonBlockingMessage('Corn loading complete. Actual net weights sent to Exports.');
+   await(window.TT_SHARED_SYNC?.saveContainerLoading?.()||Promise.reject(new Error('Server saving is unavailable.')));cornCompletionPending=null;hideCompletionBox();renderShipments();showNonBlockingMessage('Corn loading complete. Actual net weights sent to Exports.');
   }catch(error){showNonBlockingMessage(error.message||'Loading completion could not be saved. Retry this same completion.');}
   finally{if(button){button.disabled=false;button.textContent=cornCompletionPending?'Retry Loading Completion':'Complete Loading'}}
   return;

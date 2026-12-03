@@ -7,7 +7,8 @@ const start=html.indexOf('function containerFormat');
 const end=html.indexOf('function containerExists');
 assert.ok(start>=0&&end>start,'container helper functions must exist');
 
-const context={};
+let clock=10;
+const context={Date:{now:()=>++clock}};
 vm.runInNewContext(html.slice(start,end),context);
 
 assert.equal(context.containerFormat('ttqu0000083'),'TTQU000008-3','container input is normalized');
@@ -22,7 +23,7 @@ const syncStart=html.indexOf('function syncContainerToExport');
 const syncEnd=html.indexOf('function clearContainerForm',syncStart);
 const syncBody=html.slice(syncStart,syncEnd);
 assert.doesNotMatch(syncBody,/set\(STORE_EXPORTSYNC/,'new container saves must use one canonical tt30ship write, not a second partial Export-sync write');
-assert.match(html,/if\(containerCommitPending\)\{const pending=containerCommitPending;containerCommitPending=null;currentShipment=pending\.s\.id;editingContainerId=pending\.c\.id/,'a failed shared save must reopen the same stable record for correction and full validation');
+
 assert.match(html,/RETRY OR CORRECT CONTAINER SAVE/,'the operator must be told that the pending record can be corrected');
 
 assert.match(html,/Gate Pass remains locked/,'partial container saves must keep Gate Pass printing locked');
@@ -77,5 +78,28 @@ assert.equal(saved.gate,'EGP-001');
 assert.equal(saved.pendingLoading,undefined);
 assert.equal(context.shipmentLoadedBags(shipment),560);
 assert.equal(context.shipmentLoadedWeight(shipment),27980);
+
+context.containerCommitPending={s:shipment,c:saved};
+context.contNo.value='CAAU318310-0';
+assert.equal(context.validContainer(context.contNo.value),true);
+let warning='';
+context.showContainerFeedback=message=>{warning=message};
+context.saveContainerOnly();
+assert.match(warning,/MRSU112925-7 is still unconfirmed/);
+assert.deepEqual(shipment.containers.map(row=>row.container),['MRSU112925-7']);
+
+context.containerCommitPending=null;
+context.window.ttContainerEditSnapshot=null;
+context.saveContainerOnly();
+assert.match(warning,/Use a new entry/,'An existing container ID cannot be reused for a different container');
+assert.equal(shipment.containers.length,1);
+
+context.editingContainerId=null;
+context.contSeal.value='';
+context.contTruck.value='TKU-650';
+context.contWeight.value='28084';
+context.saveContainerOnly();
+assert.deepEqual(shipment.containers.map(row=>row.container),['MRSU112925-7','CAAU318310-0']);
+assert.notEqual(shipment.containers[0].id,shipment.containers[1].id);
 
 console.log('PASS milling container audit: ISO identity, partial-save gate lock, canonical persistence, and failed-save correction are enforced');

@@ -65,6 +65,34 @@ function fixture({quota=false,initial='{"shipments":[]}',moduleId='exports'}={})
  }
  console.log('PASS Milling physical sources commit before their dependent Exports return; rejected sources cannot post derived loading');
 
+ const millSource='tt30ship',bagOrders='tt30bags';
+ const firstContainer=JSON.stringify([{id:101,containers:[{id:1,container:'MRSU112925-7'}]}]);
+ const bothContainers=JSON.stringify([{id:101,containers:[{id:1,container:'MRSU112925-7'},{id:2,container:'CAAU318310-0'}]}]);
+ f=fixture({moduleId:'milling'});
+ f.c.localStorage.setItem(bagOrders,'[{"id":"stale-bag-order"}]');
+ p=f.c.TT_SHARED_SYNC.saveNow();
+ const rejectedBag=assert.rejects(p,/cached record/);
+ f.requests[0].resolve({ok:false,json:async()=>({ok:false,error:'A cached record is outside your current access'})});
+ await rejectedBag;
+ f.c.localStorage.setItem(millSource,firstContainer);
+ f.c.localStorage.setItem(STORE,a);
+ p=f.c.TT_SHARED_SYNC.saveContainerLoading();
+ assert.deepEqual(f.requests.map(r=>r.body.key),[bagOrders,millSource]);
+ f.ack(1);await tick();
+ assert.deepEqual(f.requests.map(r=>r.body.key),[bagOrders,millSource,STORE]);
+ const exportRejected=assert.rejects(p,{message:'Exports update rejected',sourceConfirmed:true});
+ f.requests[2].resolve({ok:false,json:async()=>({ok:false,error:'Exports update rejected'})});
+ await exportRejected;
+ assert.equal(f.c.TT_SHARED_SYNC.readCommitted(millSource),firstContainer);
+ f.c.localStorage.setItem(millSource,bothContainers);
+ f.c.localStorage.setItem(STORE,b);
+ p=f.c.TT_SHARED_SYNC.saveContainerLoading();
+ f.ack(3);await tick();f.ack(4);await p;
+ assert.deepEqual(f.requests.map(r=>r.body.key),[bagOrders,millSource,STORE,millSource,STORE]);
+ assert.equal(f.c.TT_SHARED_SYNC.readCommitted(millSource),bothContainers);
+ assert.equal(f.c.localStorage.getItem(bagOrders),'[{"id":"stale-bag-order"}]');
+ console.log('PASS container saves ignore stale bag writes and report a confirmed Milling save separately from Exports');
+
  f=fixture();f.c.localStorage.setItem('tt40exportreceipts','[{"id":"CACHE"}]');await f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,0);assert.equal(f.c.localStorage.getItem('tt40exportreceipts'),'[{"id":"CACHE"}]');console.log('PASS Accounts receipt projection remains local and never enters shared write queue');
  f=fixture();f.c.localStorage.setItem('tt30bags','[{"id":"B1"}]');f.c.localStorage.setItem(STORE,a);p=f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.key,STORE);f.ack(0);await tick();assert.equal(f.requests.length,2);assert.equal(f.requests[1].body.key,'tt30bags');f.ack(1);await p;console.log('PASS Export root acknowledges before dependent bridge writes');
  f=fixture({moduleId:'milling'});f.c.localStorage.setItem('tt39localsales','[]');await f.c.TT_SHARED_SYNC.saveNow();assert.equal(f.requests.length,0);
