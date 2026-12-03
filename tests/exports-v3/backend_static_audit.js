@@ -63,7 +63,7 @@ assert.doesNotMatch(modulePhp,/offline-outbox\.js|deleteDatabase\(/,'modules mus
 assert.doesNotMatch(modulePhp,/queued:true|settleQueued/,'shared data must not advance before server acknowledgement');
 assert.match(js,/const rerender=\(\)=>\{renderShipmentWorkspace\(\)\}/,'Loading Instruction draft controls must not save before the final Send action');
 assert.match(js,/window\.TT_SHARED_SYNC\?\.saveNow\?\.\(\)/,'final Loading Instruction send must wait for authoritative shared save acknowledgement');
-assert.match(milling,/containerCommitPending=\{s,c,before\};confirmContainerSharedSave\(containerCommitPending\)/,'Save Container must retain one idempotent pending record until shared acknowledgement');
+assert.match(milling,/containerCommitPending=\{s,c,before(?:,[^}]*)?\};\s*confirmContainerSharedSave\(containerCommitPending\)/,'Save Container must retain one idempotent pending record until shared acknowledgement');
 assert.match(milling,/Container Saved — /,'Milling success must appear only after the acknowledged save');
 assert.doesNotMatch(modulePhp,/setInterval\(\(\)=>getRemote\(false\),8000\)/,'shared project state must not background-refresh forms');
 assert.match(modulePhp,/function checkInbound\(\)/,'shared state must provide a read-only inbound refresh path');
