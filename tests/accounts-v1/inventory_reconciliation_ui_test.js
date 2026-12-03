@@ -40,7 +40,7 @@ context.productionRows=[{product:'Ready Rice — ASAS',bags:10,bagWeight:50},{pr
 eq(stores.prod.at(-1).rows.length,1,'Historical management row cannot become new production');
 // Exercise original loading save with no finished stock and no production entries.
 stores.prod=[];stores.ship=[{id:101,status:'Loading',containers:[],audit:[],totalContainers:1,bagsPerContainer:500}];
-Object.assign(context,{currentShipment:101,containerCommitPending:null,editingContainerId:null,defaultShipments:()=>[],
+Object.assign(context,{currentShipment:101,containerCommitPending:null,containerSaveInFlight:false,editingContainerId:null,defaultShipments:()=>[],
  clearContainerFeedback:()=>{},showContainerFeedback:msg=>{throw Error(msg)},containerFormat:s=>s,validContainer:()=>true,containerExists:()=>false,formatTruckNo:s=>s,validTruckNo:()=>true,
  showContainerShortPrompt:()=>{throw Error('Unexpected short instruction')},nowText:()=> '22-09-2026 10:00',syncContainerToExport:()=>{},confirmContainerSharedSave:x=>{context.sent=x},
  computedStockRows:()=>{throw Error('Loading must not be blocked by an unentered production report')},
