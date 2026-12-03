@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix='exports-scoped-save-') as tmp:
     (app / 'auth_store.php').write_text("""<?php
 define('TT_DATA_DIR', __DIR__.'/data');
 function tt_require_login(){
+    if(in_array($_GET['actor']??'',['mill','other-mill'],true))return ['role'=>'Staff','id'=>11,'location'=>$_GET['actor']==='mill'?'TTI Rice Mills':'BRM Rice Mills','permissions'=>['Mill'=>['export'=>['View','Edit']]]];
     if(($_GET['actor']??'')==='operator')return ['role'=>'Exports','id'=>9,'full_name'=>'Fixture Operator','permissions'=>['Exports'=>['View','Create','Edit']]];
     if(in_array($_GET['actor']??'',['staff','bl','documents'],true)){
         $permissions=['bags'=>['View','Create','Edit']];
@@ -34,7 +35,7 @@ function tt_ensure_data_dir(){}
 function tt_release_read_session(){}
 function tt_list_masters(){return [];}
 function tt_user_business_entity($u,$e,$a){return $u['role']!=='Staff'||$e==='TTI';}
-function tt_user_can_module_action($u,$m,$i,$a){return $u['role']==='Super Admin'||($m==='Exports'&&($u['role']==='Exports'||in_array($a,$u['permissions']['Exports'][$i]??[],true)));}
+function tt_user_can_module_action($u,$m,$i,$a){return $u['role']==='Super Admin'||($m==='Exports'&&$u['role']==='Exports')||in_array($a,$u['permissions'][$m][$i]??[],true);}
 function tt_user_can_master($u,$i,$a){return false;}
 function tt_user_can_open_module($u,$m){return true;}
 """)
@@ -263,6 +264,49 @@ function tt_user_can_open_module($u,$m){return true;}
         print('PASS actual Bag PO handler with legacy duplicate and hidden audit history, stable retry and immutable saved history')
         print('PASS restricted Exports staff can issue and update one Bag PO, preserve hidden POs and all distinct lines, and reject duplicate lines')
         print('PASS scoped Exports HTTP saves: 17 MiB book, draft and issue receipts, linked amendments, unrelated concurrent writes, retry and real conflicts')
+        # Native loading uses committed physical records and returns a compact receipt.
+        def sync_loading(source_id, actor='mill'):
+            body={'csrf':'fixture','key':KEY,'sourceModule':'Milling','nativeLoadingId':str(source_id)}
+            try:
+                with urlopen(Request(url+'&actor='+actor,data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=20) as response:
+                    return response.status,json.load(response)
+            except HTTPError as error:
+                return error.code,json.load(error)
+
+        native_store=json.loads(source.read_text())
+        native_root=json.loads(native_store['values'][KEY])
+        kept_shipments=list(native_root['shipments'])
+        physical=[]
+        for i,(brand,product) in enumerate([('BRAND-A','IRRI-6 Rice'),('BRAND-B','Yellow Maize')],1):
+            ref,lot_id,number=f'NATIVE/{i}',f'NATIVE-LOT-{i}',f'TTQU00000{i}-3'
+            native_root['contracts'].append({'ref':ref,'seller':'TTI','product':product,'packings':[{'brand':brand,'size':50,'tare':90}]})
+            native_root['shipments'].append({'id':lot_id,'kind':'lot','contractRef':ref,'lotId':ref+'/L01','containers':1,'plannedQty':28,
+                'loadingPlan':{'allocations':[{'type':'Own', 'name':'TTI Rice Mills','containers':1,'weightPer':28}]},
+                'millActuals':[{'number':number,'seal':'','bags':0,'millNetKg':0,'contributions':[{'id':f'TTI|{lot_id}|{number}|{brand}|','bags':0,'millNetKg':0}]}]})
+            physical.append({'id':100+i,'_ttBridge':'exports','_ttShipmentId':lot_id,'_ttLotId':ref+'/L01','_ttBridgeIndex':0,'contractRef':ref,
+                'entity':'TTI','mill':'TTI Rice Mills','brand':brand,
+                'containers':[{'container':number,'seal':f'SEAL-{i}','bags':560 if i==1 else 0,'weight':27980+i,'gate':'EGP-001'}]})
+        native_store['values'].update({KEY:json.dumps(native_root),'tt30ship':json.dumps(physical)})
+        source.write_text(json.dumps(native_store))
+        assert sync_loading(101,'staff')[0]==403
+        assert sync_loading(101,'other-mill')[0]==403
+        assert sync_loading(999)[0]==403
+        for i in [1,2]:
+            status,result=sync_loading(100+i)
+            assert status==200 and result['nativeLoading']=={'shipmentId':str(100+i),'containers':1},result
+            assert 'value' not in result,result.keys()
+            status,replay=sync_loading(100+i)
+            assert status==200 and replay['keyVersion']==result['keyVersion'],replay
+        saved_native=json.loads(source.read_text())
+        assert saved_native['values']['tt30ship']==native_store['values']['tt30ship']
+        result_root=json.loads(saved_native['values'][KEY])
+        assert result_root['shipments'][:-2]==kept_shipments
+        assert len(result_root['audits'])==len(native_root['audits'])+2
+        for i,lot in enumerate(result_root['shipments'][-2:],1):
+            actual,=lot['millActuals']
+            assert actual['seal']==f'SEAL-{i}' and actual['millNetKg']==27980+i and len(actual['contributions'])==1,actual
+            assert actual['documentNetKg']==(28000 if i==1 else 27982),actual
+        print('PASS compact native loading scopes access and changes to saved rice and maize instructions, preserves unrelated rows, and retries without duplicates')
     except Exception:
         log.seek(0)
         print(log.read()[-6000:])

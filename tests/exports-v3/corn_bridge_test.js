@@ -21,7 +21,7 @@ saved=JSON.parse(localStorage.getItem('transtrade_export_v3_operational')).shipm
 const external={id:'EXT1',shipmentId:'LOT-1',contractRef:'CORN-1',lotRef:'LOT-01',mill:'Indus Rice Mill',loadingComplete:true};
 localStorage.setItem('tt30ship','[]');localStorage.setItem('tt40exinstructions',JSON.stringify([external]));localStorage.setItem('tt35exmill',JSON.stringify([{id:'SODA1',mill:'Indus Rice Mill'}]));localStorage.setItem('tt35exload',JSON.stringify([{id:'LOAD1',sodaId:'SODA1',instructionId:'EXT1',shipmentId:'LOT-1',container:'MSCU1234567',kg:26000,bags:0,gate:'EXTGATE'}]));
 // Run the actual Mill-to-Exports function in isolation; Exports instruction generation is tested above.
-const millStart=source.indexOf('  const containerNumberKey='),millEnd=source.indexOf('  function bridge()',millStart);
+const millStart=source.indexOf('  function millToExports('),millEnd=source.indexOf('  function bridge()',millStart);
 context.parse=(k,f)=>JSON.parse(localStorage.getItem(k)||JSON.stringify(f));context.put=(k,v)=>localStorage.setItem(k,JSON.stringify(v));context.EXPORT_STORE='transtrade_export_v3_operational';context.cornContract=c=>/MAIZE/.test(c.commodity);
 saved.millActuals=[];saved.millLoadingCompleted=false;localStorage.setItem(context.EXPORT_STORE,JSON.stringify({...root,shipments:[saved]}));
 vm.runInNewContext(source.slice(millStart,millEnd)+'millToExports();',context);saved=JSON.parse(localStorage.getItem(context.EXPORT_STORE)).shipments[0];assert.equal(saved.customsActualWeightKg,26000,'External actual is included in first completion pass');
