@@ -34,3 +34,35 @@ foreach([array_replace_recursive($draft,['journalId'=>'REAL-POST']),array_replac
 check(!tt_cr_retired_draft($draft,['deletedShipments'=>[['contractRef'=>'QA-RETIRED','qaCleanup'=>true,'restoredAt'=>'2026-10-01']]]),'Restored test contract remains archived');check(!tt_cr_retired_draft($draft,$retiredRoot+['contracts'=>[['ref'=>'QA-RETIRED']]]),'Recreated active contract remains archived');check(!tt_cr_retired_draft($draft,['deletedShipments'=>[['contractRef'=>'QA-RETIRED']]]),'Ordinary deleted shipment treated as owner QA cleanup');
 foreach([['exportReceipts'=>[['allocations'=>[['targetId'=>'RETIRED-DRAFT','foreignAmount'=>1]]]]],['tgBankTransactions'=>[['sourceCandidateId'=>'RETIRED-DRAFT','settlementAmountNative'=>1]]],['tgAdvanceApplications'=>[['candidateId'=>'RETIRED-DRAFT','amountNative'=>1]]]] as $funded)check(!tt_cr_retired_draft($draft,$retiredRoot,$funded),'Funded draft was hidden');
 echo "PASS exact existing QA-cleanup tombstones retire only unposted/unfunded drafts; original data, posted/final/carry-forward/funded/restored/recreated/unrelated invoices preserved\n";
+
+$contract=['ref'=>'XA-01','seller'=>'TG','issued'=>true,'customerId'=>'BUYER','customer'=>'Old name','currency'=>'AED','incoterm'=>'CIF',
+    'packings'=>[['brand'=>'A','size'=>50,'contractRate'=>400],['brand'=>'B','size'=>25,'price'=>475,'freight'=>20,'insurance'=>5]]];
+$one=['number'=>'TEST100001-4','truck'=>'TR-1','seal'=>'S1','brand'=>'A','packSize'=>50,'netKg'=>28000,'millNetKg'=>27100,'bags'=>550,'loadedDate'=>'2026-10-08'];
+$two=array_replace($one,['number'=>'TEST100002-0','seal'=>'S2','brand'=>'B','packSize'=>25,'millNetKg'=>26000,'loadedDate'=>'2026-10-09']);
+$loaded=['id'=>'LOT-A','lotId'=>'XA-01/L01','kind'=>'lot','seller'=>'TG','contractRef'=>'XA-01','buyer'=>'Incorrect lot display','containers'=>2,'millActuals'=>[$one,$two]];
+$estimateRoot=['contracts'=>[$contract],'customers'=>[['id'=>'BUYER','name'=>'Contract customer']],'shipments'=>[$loaded]];
+$estimate=tt_customer_receivables([],$estimateRoot,['TG'],'2026-10-09',true);
+check($estimate['rows']===[]&&count($estimate['provisional'])===1,'One provisional balance with no final invoice');
+$provisional=$estimate['provisional'][0];
+check($provisional['label']==='Contract customer'&&$provisional['currency']==='AED'&&$provisional['date']==='2026-10-09','Customer, currency and last loading date come from committed sources');
+check($provisional['quantityMT']===53.1&&$provisional['amount']===23840.0,'Use physical net tonnes by packing at the saved contract rate');
+check(tt_customer_receivables([],$estimateRoot,['TTI'],'2026-10-09',true)['provisional']===[],'TG provisional balance must stay in TG books');
+check(tt_customer_receivables([],$estimateRoot,['TG'],'2026-10-08',true)['provisional']===[],'Partial loading excluded in an earlier statement');
+check(tt_customer_receivables([],$estimateRoot,['TG'])['provisional']===[],'Posted reports do not include provisional amounts');
+foreach([['containers'=>3],['cancelled'=>true],['millActuals'=>[$one,array_replace($two,['millNetKg'=>0])]],['millActuals'=>[$one,array_replace($two,['seal'=>''])]],['millActuals'=>[$one,array_replace($two,['number'=>$one['number']])]]] as $change){
+    $changed=$estimateRoot;$changed['shipments']=[array_replace($loaded,$change)];
+    check(tt_customer_receivables([],$changed,['TG'],'',true)['provisional']===[],'Incomplete, duplicate and cancelled loads must not generate receivables');
+}
+$draftDoc=['saved'=>true,'status'=>'Draft','date'=>'2026-10-10','invoiceNo'=>'BUYER-CI','currency'=>'AED','lastInvoiceValue'=>24000.0];
+$estimateRoot['shipments'][0]['commercial']=$draftDoc;
+check(count(tt_customer_receivables([],$estimateRoot,['TG'],'',true)['provisional'])===1,'Draft remains provisional at the loading value');
+$estimateRoot['shipments'][]=array_replace($loaded,['id'=>'LOT-B','lotId'=>'XA-01/L02']);
+$estimateRoot['shipments'][0]['commercial']['status']='Final';
+$final=tt_customer_receivables([],$estimateRoot,['TG'],'2026-10-10',true);
+check(count($final['rows'])===1&&$final['rows'][0]['reference']==='BUYER-CI'&&$final['rows'][0]['amount']===24000.0,'Exact issued invoice replaces its estimate even before Accounts queues a candidate');
+check(count($final['provisional'])===1&&$final['provisional'][0]['reference']==='XA-01/L02','Finalizing one lot preserves the other lot estimate');
+check(count(tt_customer_receivables([],$estimateRoot,['TG'],'2026-10-09',true)['provisional'])===2,'An earlier statement keeps estimates from before the invoice date');
+$candidate=['entity'=>'TG','candidateType'=>'CUSTOMER_EXPORT_SALE','sourceKey'=>'EXPORT|LOT-B','transactionCurrency'=>'AED','transactionAmount'=>23990,
+    'meta'=>['contractRef'=>'XA-01','lotRef'=>'XA-01/L02','commercialInvoiceNo'=>'BUYER-CI-2','commercialInvoiceDate'=>'2026-10-11','invoiceStage'=>'Final']];
+check(tt_customer_receivables(['exportCandidates'=>[$candidate]],$estimateRoot,['TG'],'2026-10-11',true)['provisional']===[],'Saved final candidate also supersedes the matching loading estimate');
+echo "PASS provisional receivables use complete, scoped physical loads and are replaced once by the matching issued invoice\n";

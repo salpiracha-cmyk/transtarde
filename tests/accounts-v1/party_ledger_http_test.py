@@ -170,6 +170,32 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
         assert get(party='Ali Sulaiman',from_='0001-01-01',to='2026-07-09')[1]['invoiceTotals']=={'USD':600}
         assert 'CF-INV-1' in get(party='Ali Sulaiman',from_='0001-01-01',format='csv')[1]
         assert path.read_bytes()==unchanged,'Invoice linkage must not create journals or mutate balances'
+        buyer='Loading Fixture Customer'
+        contract=dict(ref='QA-LOAD',seller='TG',issued=True,customer=buyer,currency='USD',packings=[dict(brand='FIXTURE',contractRate=400)])
+        actual=dict(number='TEST001234-5',seal='QA1',truck='TR1',loadedDate='2026-07-15',bags=550,millNetKg=27000,netKg=28000)
+        lot=dict(id='LOT-LOADED',lotId='QA-LOAD/L01',kind='lot',seller='TG',contractRef=contract['ref'],buyer=buyer,containers=1,millActuals=[actual])
+        ops_file=root/'data/operations.json'
+        def write_loading():
+            source=dict(contracts=[contract],shipments=[lot])
+            ops_file.write_text(json.dumps(dict(values={'transtrade_export_v3_operational':json.dumps(source)})))
+        write_loading()
+        status,listing=get(entity='TG')
+        assert status==200 and buyer in listing['parties'],listing
+        status,loaded=get(entity='TG',party=buyer)
+        assert status==200 and loaded['rows']==[] and loaded['closing']==0,loaded
+        estimate,=loaded['invoiceRows']
+        assert estimate['quantityMT']==27 and estimate['invoiceAmount']==10800 and estimate['provisional'],estimate
+        assert loaded['provisionalTotals']=={'USD':10800} and not loaded['invoiceTotals'],loaded
+        csv=get(entity='TG',party=buyer,format='csv')[1]
+        assert 'Quantity (MT)' in csv and 'QA-LOAD/L01' in csv and '10800' in csv,csv
+        assert get(entity='TTI',party=buyer)[0]==422
+        lot['commercial']=dict(saved=True,status='Final',invoiceNo='ISSUED-LOAD',lastInvoiceValue=10900,currency='USD',date='2026-07-16')
+        write_loading()
+        status,issued=get(entity='TG',party=buyer)
+        assert status==200 and not issued['provisionalTotals'] and issued['invoiceTotals']=={'USD':10900},issued
+        assert [r['reference'] for r in issued['invoiceRows']]==['ISSUED-LOAD'],issued
+        assert path.read_bytes()==unchanged,'Loading and invoice projections must leave the books untouched'
+        ops_file.unlink()
         books['journals']['POST-2026-00012']=journal('POST-2026-00012','2026-07-10',[line('1210',credit=25,candidateId='CF-BUYER'),line('1110',debit=25)],meta={'customer':'Different remitter'})
         path.write_text(json.dumps(books));status,result=get(party='Ali Sulaiman',from_='0001-01-01')
         assert status==200 and result['rows'][0]['party']=='Ali Sulaiman' and result['closing']==-25,result
