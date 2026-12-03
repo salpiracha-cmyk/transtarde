@@ -66,14 +66,19 @@ function bqa_current_line(array $line,array $bill):array {
     foreach($orders as $order)if(is_array($order))$ids[(string)($order['id']??'')]=($ids[(string)($order['id']??'')]??0)+1;
     try { foreach($orders as $order){
         if(!is_array($order)||($order['_ttBridge']??'')!=='exports'||($order['poNo']??'')!==($bill['poNo']??'')||bqa_mill_line_key($order)!==($bill['lineKey']??''))continue;
-        $candidates=array_values($poSources[(string)$order['poNo'].'|'.bqa_mill_line_key($order)]??[]);$owner=(string)($order['entity']??$order['bagReceiptScope']['entity']??(count($candidates)===1?$candidates[0]['entity']:''));
+        $candidates=array_values($poSources[(string)$order['poNo'].'|'.bqa_mill_line_key($order)]??[]);
+        $supplier=bti_norm($order['supplier']??'');
+        if($supplier!=='')$candidates=array_values(array_filter($candidates,static fn($po)=>bti_norm($po['supplier'])===$supplier));
+        $po=count($candidates)===1?$candidates[0]:[];
+        $owner=(string)($order['entity']??$order['bagReceiptScope']['entity']??$po['entity']??'');
         if($owner===''&&!empty($order['received']))throw new DomainException('Receipt stock ownership requires reconciliation before billing.');if($owner!==($bill['entity']??''))continue;
         $id=(string)($order['id']??'');if($id===''||($ids[$id]??0)!==1)throw new DomainException('Receipt identities require reconciliation before billing.');$found=true;
         $receipts=array_values(array_filter($allReceipts,static fn($r)=>(string)($r['bagId']??'')===$id));$receiptIds=array_column($receipts,'id');$dispositions=array_values(array_filter($allDispositions,static fn($r)=>in_array($r['receiptId']??'',$receiptIds,true)));$returned=0;
         $keep=$keep||!empty($order['keepReceiptOpen']);$flags['exception']=$flags['exception']||!empty($order['exceptionAlert']);
         foreach(['printing'=>'printingMismatch','material'=>'materialMismatch','quality'=>'qualityMismatch','tareMismatch'=>'tareMismatch'] as $out=>$in)$flags[$out]=$flags[$out]||!empty($order[$in]);$flags['tareMismatch']=$flags['tareMismatch']||!empty($order['actualTare']);
+        $scope=['entity'=>$owner,'locationId'=>(string)($order['locationId']??$order['bagReceiptScope']['locationId']??''),'poNo'=>(string)$order['poNo'],'poLineKey'=>bqa_mill_line_key($order),'brand'=>(string)($order['brand']??''),'packingSize'=>(string)($order['size']??$po['packingSize']??''),'bagType'=>trim((string)($order['bagType']??''))];
+        if($scope['bagType']===''&&($po['entity']??'')===$owner)$scope['bagType']=(string)($po['bagType']??'');
         foreach($receipts as $r){
-            $scope=['entity'=>$owner,'locationId'=>(string)($order['locationId']??$order['bagReceiptScope']['locationId']??''),'poNo'=>(string)$order['poNo'],'poLineKey'=>bqa_mill_line_key($order),'brand'=>(string)($order['brand']??''),'packingSize'=>(string)($order['size']??''),'bagType'=>(string)($order['bagType']??'')];
             if(bti_receipt_scope_conflict($r,$scope)||(!empty($r['bagReceiptVersion'])&&bti_receipt_scope_conflict((array)($r['sourceSnapshot']??[]),$scope))){
                 $fields=[];
                 foreach(['entity'=>'Company','locationId'=>'Mill / location','poNo'=>'PO number','poLineKey'=>'PO line','brand'=>'Brand','packingSize'=>'Packing size','bagType'=>'Bag type'] as $field=>$label){

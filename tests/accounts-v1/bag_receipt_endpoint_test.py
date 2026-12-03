@@ -86,6 +86,23 @@ else{$out=['values'=>[],'meta'=>[]];foreach($p->query('SELECT storage_key,payloa
     actual=acceptance_now();assert actual['receivedQty']==114 and actual['acceptance']['material'],actual
     if not MYSQL:
         original_store=source.read_bytes()
+        legacy=json.loads(original_store)
+        mill_orders=json.loads(legacy['values']['tt30bags'])
+        del mill_orders[0]['bagType']
+        legacy['values']['tt30bags']=json.dumps(mill_orders)
+        legacy['values']['transtrade_export_v3_operational']=json.dumps({'shipments':[
+            {'seller':'TTI','bagOrders':[{'poNo':'PO-1','lines':[{'brand':'ASAS','type':'PP','size':50,'unit':'kg'}]}]}
+        ]})
+        source.write_text(json.dumps(legacy))
+        unchanged=source.read_bytes()
+        actual=acceptance_now()
+        assert actual['receivedQty']==114 and actual['acceptance']['material'],actual
+        assert snapshot()==unchanged and books.read_bytes()==financial,'Read projection must not write legacy order or receipt'
+        legacy['values']['transtrade_export_v3_operational']=legacy['values']['transtrade_export_v3_operational'].replace('"PP"', '"Jute"')
+        source.write_text(json.dumps(legacy))
+        refused=subprocess.run(['php',str(evidence)],env=env,text=True,capture_output=True)
+        assert refused.returncode!=0 and 'Bag type' in refused.stderr,refused.stderr
+        source.write_bytes(original_store)
         for field,value in [('entity','BRM'),('locationId','mills-2'),('poNo','OTHER-PO'),('poLineKey','L2'),('brand','OTHER'),('size','25 kg'),('bagType','Jute')]:
             conflict=json.loads(original_store);rows=json.loads(conflict['values']['tt33bagreceipts']);rows[0][field]=value
             conflict['values']['tt33bagreceipts']=json.dumps(rows);source.write_text(json.dumps(conflict));unchanged=source.read_bytes()
