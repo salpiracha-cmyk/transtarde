@@ -223,8 +223,8 @@ $sharedBootstrap = <<<'HTML'
       const response=await fetch(endpoint,{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({csrf:access.csrf,key:EXPORT_STORE,sourceModule:'Milling',nativeLoadingId:String(shipmentId)})
-      });
-      const result=await response.json();
+      }).catch(()=>{throw new Error('Exports sync could not be confirmed. Select Sync saved containers to Exports to retry.');});
+      const result=await response.json().catch(()=>{throw new Error('Exports sync could not be confirmed. Select Sync saved containers to Exports to retry.');});
       if(!response.ok||!result.ok)throw new Error(result.error||'Exports did not confirm the saved loading.');
       if(String(result.nativeLoading?.shipmentId)!==String(shipmentId)||!result.nativeLoading?.containers)throw new Error('Exports did not confirm the selected loading.');
     }finally{saveHolds--;waiting();}
