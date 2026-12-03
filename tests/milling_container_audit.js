@@ -31,14 +31,15 @@ assert.match(html,/function canCompleteShipment[\s\S]{0,700}containerLoadingComp
 assert.match(html,/SHIPMENT: \$\{escHtml\(x\._ttShipmentId[\s\S]{0,300}CONTRACT: \$\{escHtml\(x\.contractRef[\s\S]{0,300}LOT: \$\{escHtml\(x\.ref/,'selected Milling loading instructions must show the exact shipment, contract, and lot identity');
 const shipment={id:1,status:'Open',totalContainers:10,bagsPerContainer:560,containers:[],audit:[]};
 const field=(value='')=>({value,checked:false});
+const saveButton={disabled:false,classList:{toggle(){}},title:''};
 Object.assign(context,{
-  containerCommitPending:null,currentShipment:1,editingContainerId:null,STORE_SHIP:'shipments',
+  containerCommitPending:null,containerSaveInFlight:false,currentShipment:1,editingContainerId:null,STORE_SHIP:'shipments',
   get:()=>[shipment],defaultShipments:()=>[],set:()=>{},clearContainerFeedback:()=>{},
   window:{},document:{getElementById:()=>null},localStorage:{getItem:()=>null},
   containerExists:number=>shipment.containers.some(row=>row.container===number),
   TT_COMMODITY_FLOW:{isLooseBulk:()=>false,isCorn:()=>false},
   formatTruckNo:value=>value,validTruckNo:value=>value==='PT-1061',
-  contNo:field('MRSU112925-7'),contDate:field('2026-12-02'),contTruck:field('PT-1061'),
+  contNo:{...field('MRSU112925-7'),closest:()=>({querySelector:()=>saveButton})},contDate:field('2026-12-02'),contTruck:field('PT-1061'),
   contSeal:field(),contBags:field('560'),contWeight:field('27980'),contDriver:field(),
   contPhone:field(),emptyBagTick:field(),emptyBagQty:field(),shortShipment:field(),
   lastContainerShortWrap:{classList:{contains:()=>true}},
@@ -52,6 +53,7 @@ function runSource(from,to){
   vm.runInNewContext(html.slice(begin,finish),context);
 }
 runSource('shipmentAskedBags','renderShipments');
+runSource('updateContainerSaveAvailability','toggleEmpty');
 runSource('saveContainerOnly','printLastSavedGate');
 runSource('editContainer','openCompletionBox');
 assert.equal(context.validContainer('MRSU112925-7'),true);
@@ -101,5 +103,25 @@ context.contWeight.value='28084';
 context.saveContainerOnly();
 assert.deepEqual(shipment.containers.map(row=>row.container),['MRSU112925-7','CAAU318310-0']);
 assert.notEqual(shipment.containers[0].id,shipment.containers[1].id);
+
+shipment.totalContainers=2;
+context.updateContainerSaveAvailability(shipment);
+assert.equal(saveButton.disabled,true,'the full lot has no room for another container');
+context.showContainerFeedback=(_message,type)=>assert.equal(type,'success');
+context.editContainer(shipment.containers[1].id);
+assert.equal(saveButton.disabled,false,'the pending row remains editable at capacity');
+assert.equal(context.contTruck.value,'TKU-650');
+assert.equal(context.contWeight.value,28084);
+assert.equal(context.contNo.readOnly,true);
+context.validTruckNo=value=>value==='TKU-650';
+context.contSeal.value='S5678';
+context.saveContainerOnly();
+assert.equal(shipment.containers.length,2);
+assert.equal(shipment.containers[1].loadingComplete,true);
+assert.equal(shipment.containers[1].gate,'EGP-002');
+assert.equal(context.shipmentLoadedWeight(shipment),56064);
+shipment.status='Completed';
+context.updateContainerSaveAvailability(shipment);
+assert.equal(saveButton.disabled,true,'completed shipments stay locked');
 
 console.log('PASS milling container audit: ISO identity, partial-save gate lock, canonical persistence, and failed-save correction are enforced');
