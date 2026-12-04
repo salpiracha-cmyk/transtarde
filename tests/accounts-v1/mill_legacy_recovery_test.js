@@ -22,5 +22,25 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{JSDOM}=require
  const bagToken='tt_ui_mill_shared_pending_7_tt30bags';w.localStorage.setItem(bagToken,JSON.stringify({key:'tt30bags',value:JSON.stringify([bag]),baseVersion:5,savedAt:'2026-12-03T09:56:42.400Z'}));
  w.TT_MILL_SHARED_RECOVERY.show();await new Promise(r=>setTimeout(r,15));const notice=w.document.querySelector('[data-mill-shared-recovery]');
  assert.match(notice.textContent,/Export bag orders/);assert.match(notice.textContent,/PO-40.*QA MARK/);assert.match(notice.textContent,/80 on server, 100 on this device/);assert.match(notice.textContent,/did not record which rows were edited/);assert(notice.querySelectorAll('button')[1].hidden);assert(w.localStorage.getItem(bagToken));assert.equal(posts,2);dom.window.close();
+ // Old browser copies of already issued order lines are retired without a POST.
+ const exportKey='transtrade_export_v3_operational';
+ const issued=[{contractRef:'QA/41',poNo:'PO-41',line:1,brand:'TEST',size:50,totalOrdered:560,supplier:'QA Supplier',deliverTo:'TTI Rice Mills'},
+  {contractRef:'QA/42',poNo:'PO-42',line:1,brand:'TEST TWO',size:50,totalOrdered:560,supplier:'QA Supplier',deliverTo:'TTI Rice Mills'}];
+ const order={id:41,_ttBridge:'exports',contractRef:'QA/41',poNo:'PO-41',poLineKey:'L1',brand:'TEST',received:0};
+ const newOrder={...order,id:42,contractRef:'QA/42',poNo:'PO-42',brand:'TEST TWO'};
+ values={tt30bags:JSON.stringify([order]),[exportKey]:JSON.stringify({millSync:{newExportBags:issued}})};
+ versions={tt30bags:6,[exportKey]:9};({dom,w}=fixture());
+ const projection={key:'tt30bags',value:JSON.stringify([{...order,supplier:'QA Supplier'},newOrder]),baseVersion:6};
+ w.localStorage.setItem(bagToken,JSON.stringify(projection));w.TT_MILL_SHARED_RECOVERY.show();
+ assert(w.document.querySelector('[data-mill-shared-recovery]').hidden,'An unchecked background bag copy flashed a notice');
+ await new Promise(r=>setTimeout(r,15));assert.equal(w.localStorage.getItem(bagToken),null);
+ assert.equal(w.document.querySelector('[data-mill-shared-recovery]'),null);assert.equal(posts,2);
+ assert.equal(w.draft.value,'current draft');
+ assert.equal((await w.TT_SHARED_SYNC.inspectLegacy({...projection,value:JSON.stringify([order,{...newOrder,received:20}])})).status,'retry','A real receipt quantity must remain recoverable');
+ assert.equal((await w.TT_SHARED_SYNC.inspectLegacy({...projection,value:JSON.stringify([order,{...newOrder,poNo:'UNKNOWN'}])})).status,'retry','An order missing from Exports requires review');
+ await w.TT_SHARED_SYNC.recoverLegacy(projection);assert.equal(posts,2,'An old tab must never retry an already issued order projection');
+ w.TT_SHARED_SYNC.bridge();assert(w.localStorage.getItem('tt30bags').includes('PO-42'),'Issued orders still project for Milling display');
+ await w.TT_SHARED_SYNC.saveNow();assert.equal(posts,2,'Viewing issued orders must not enqueue a Milling write');
+ dom.window.close();
  console.log('PASS durable legacy-source intent before POST, lost-ACK GET-only confirmation, reload recovery with current draft retained, stale-source overwrite rejection and explicit unchanged-source replay');
 })().catch(e=>{console.error(e);process.exitCode=1});

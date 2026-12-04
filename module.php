@@ -148,6 +148,9 @@ $sharedBootstrap = <<<'HTML'
     if(localStorage.getItem(key)===staged)return;
     const fromBagBridge=access.moduleId==='milling'&&BAG_ORDER_SOURCES.includes(key);
     if(fromBagBridge&&(failedKeys.has(key)||inFlight.has(key)||(pending.has(key)&&bagBridgeValues.get(key)!==pending.get(key))))return;
+    // Exports owns issued PO lines. Milling renders them locally, and saves
+    // actual receipts independently through the scoped receipt endpoint.
+    if(fromBagBridge&&key==='tt30bags'){directSet(key,staged);return;}
     localStorage.setItem(key,staged);
     if(fromBagBridge&&pending.get(key)===staged)bagBridgeValues.set(key,staged);
   };
@@ -354,6 +357,30 @@ $sharedBootstrap = <<<'HTML'
       return change.action==='edit'&&Array.isArray(change.fields)&&change.fields.length&&change.fields.every(field=>legacySame(JSON.stringify(saved[field]??null),JSON.stringify(row[field]??null)));
     });
   }
+  function legacyBagProjection(intent,value,changes,exportValue){
+    if(intent.key!=='tt30bags'||!changes?.length||typeof exportValue!=='string')return false;
+    let lines;
+    try{lines=JSON.parse(exportValue)?.millSync?.newExportBags;}catch{return false;}
+    if(!Array.isArray(lines))return false;
+    const pendingRows=legacyRowMap(intent.value),savedRows=legacyRowMap(value);
+    if(!pendingRows||!savedRows)return false;
+    const identity=(contract,po,line)=>JSON.stringify([contract,po,line].map(part=>String(part??'').trim().toUpperCase()));
+    const issued=new Set();
+    lines.forEach((row,index)=>{
+      if(!row?.contractRef||!row.poNo)return;
+      const key='L'+(Number(row.line??row.lineId??index+1)||index+1);
+      issued.add(identity(row.contractRef,row.poNo,key));
+      if(row.masterBag?.enabled&&Number(row.masterBag.qty)>0)issued.add(identity(row.contractRef,row.poNo,key+'-MASTER'));
+    });
+    const orderFields=new Set('id _ttBridge _ttBridgeId contractRef poNo supplier mill artworkName artworkData status poLineKey isMasterBag brand size tare ordered'.split(' '));
+    const emptyReceipt=row=>row?.received==null||row.received===''||Number(row.received)===0;
+    return changes.every(change=>{
+      const row=pendingRows.get(change.id),saved=savedRows.get(change.id);
+      if(row?._ttBridge!=='exports'||!issued.has(identity(row.contractRef,row.poNo,row.poLineKey)))return false;
+      if(change.action==='add')return emptyReceipt(row)&&Object.keys(row).every(field=>orderFields.has(field)||field==='received');
+      return change.action==='edit'&&saved?._ttBridge==='exports'&&Array.isArray(change.fields)&&change.fields.every(field=>orderFields.has(field)||field==='received'&&emptyReceipt(row)&&emptyReceipt(saved));
+    });
+  }
   async function sharedUpload(key,value,baseVersion,retry){
     if(access.moduleId==='milling'&&access.userId){
       const token=legacyToken(key),prior=originalGet.call(localStorage,token);
@@ -385,8 +412,9 @@ $sharedBootstrap = <<<'HTML'
     const absent=snapshot.values&&snapshot.meta&&!Object.prototype.hasOwnProperty.call(snapshot.values,key)&&!Object.prototype.hasOwnProperty.call(snapshot.meta,key);
     const version=absent?0:snapshot.meta?.[key]?.version,value=absent?'[]':snapshot.values?.[key];if(!Number.isInteger(version)||typeof value!=='string')throw new Error('The source/version was not confirmed.');
     const same=legacySame(value,intent.value,key),known=Array.isArray(intent.changes);
-    const status=same||(version>intent.baseVersion&&known&&legacyMatchesChanges(intent,value))?'saved':version===intent.baseVersion&&!intent.bagProjection?'retry':'review';
     const changes=known?intent.changes:legacyChanges(value,intent.value,key);
+    const projection=legacyBagProjection(intent,value,changes,snapshot.values?.[EXPORT_STORE]);
+    const status=projection?'projection':same||(version>intent.baseVersion&&known&&legacyMatchesChanges(intent,value))?'saved':version===intent.baseVersion&&!intent.bagProjection?'retry':'review';
     return {status,value,version,records:legacyDetails(key,changes,intent.value,value),count:changes?.length??null,originalIdentified:known||version===intent.baseVersion};
   }
   function clearLegacyCopy(intent){
@@ -395,13 +423,14 @@ $sharedBootstrap = <<<'HTML'
   }
   async function inspectLegacy(intent){
     const {status,records,count,originalIdentified}=await readLegacyStatus(intent);
-    if(status==='saved'&&!pending.has(intent.key)&&!inFlight.has(intent.key))clearLegacyCopy(intent);
+    if((status==='saved'||status==='projection')&&!pending.has(intent.key)&&!inFlight.has(intent.key))clearLegacyCopy(intent);
     return {status,records,count,originalIdentified};
   }
   async function recoverLegacy(intent){
     const key=intent.key;if(inFlight.has(key)||(pending.has(key)&&pending.get(key)!==intent.value))throw new Error('This screen contains a different unfinished change. Your original copy is retained.');
     const {status,value,version}=await readLegacyStatus(intent);
     if(inFlight.has(key)||(pending.has(key)&&pending.get(key)!==intent.value))throw new Error('A different save began while checking. Check the original again.');
+    if(status==='projection'){clearLegacyCopy(intent);return {ok:true};}
     if(status==='review')throw new Error('The source changed after this original save. The device copy is retained for review.');
     if(status==='retry'){
       directSet(key,intent.value);pending.set(key,intent.value);queuedBase.set(key,version);await saveSelected({key,value:intent.value},new Set([key]));
