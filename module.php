@@ -303,11 +303,68 @@ $sharedBootstrap = <<<'HTML'
     }
     const sort=v=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sort(v[k])])):v;return JSON.stringify(sort(found))===JSON.stringify(sort(wanted));
   }catch{return false;}};
+  const legacyRowId=row=>{const id=row?.id??row?.ref??row?.soda;return typeof id==='number'||typeof id==='string'?String(id):'';};
+  function legacyRowMap(value){
+    try{
+      const rows=JSON.parse(value);if(!Array.isArray(rows))return null;
+      const map=new Map();for(const row of rows){const id=legacyRowId(row);if(!id||map.has(id))return null;map.set(id,row);}
+      return map;
+    }catch{return null;}
+  }
+  function legacyChanges(before,after,key){
+    const old=legacyRowMap(before),next=legacyRowMap(after);if(!old||!next)return null;
+    const changes=[];
+    for(const [id,row] of next){
+      const prior=old.get(id);
+      if(!prior){changes.push({id,action:'add'});continue;}
+      if(legacySame(JSON.stringify([prior]),JSON.stringify([row]),key))continue;
+      const fields=[...new Set([...Object.keys(prior),...Object.keys(row)])].filter(field=>!legacySame(JSON.stringify(prior[field]??null),JSON.stringify(row[field]??null)));
+      if(fields.length)changes.push({id,action:'edit',fields});
+    }
+    for(const [id,row] of old)if(!next.has(id))changes.push({id,action:'remove',label:legacySummary(key,row)});
+    return changes;
+  }
+  function legacySummary(key,row){
+    const text=(...parts)=>parts.filter(x=>typeof x==='string'||typeof x==='number').map(x=>String(x).trim()).filter(Boolean).join(' · ');
+    if(key==='tt30bags')return text(row.poNo,row.poLineKey,row.brand,row.supplier,row.mill,row.size,Number.isFinite(Number(row.received))&&row.received!==''&&row.received!=null?Number(row.received).toLocaleString('en-PK')+' received':null);
+    if(key==='tt33bagreceipts')return text(row.receiptNo,row.poNo,row.brand,row.supplier,row.millName,row.date,row.qty!=null?row.qty+' bags':null);
+    if(key==='tt30ship')return text(row.contractRef,row.ref??row._ttLotId,row.brand,row.millName??row.mill);
+    return text(row.billNo??row.slip??row.soda??row.ref,row.vehicle??row.truck,row.party??row.contractor,row.brand??row.product,row.millName??row.mill,row.date);
+  }
+  function legacyDetails(key,changes,wanted,current){
+    const next=legacyRowMap(wanted),old=legacyRowMap(current);
+    return (changes||[]).slice(0,50).map(change=>{
+      const row=next?.get(change.id),prior=old?.get(change.id),label=change.label||legacySummary(key,row||prior||{})||'Record '+change.id;
+      const meaningful=key==='tt30bags'?{ordered:'ordered',received:'received',issued:'issued',balance:'balance'}:{};
+      const quantities=Object.keys(meaningful).flatMap(field=>{
+        if(!change.fields?.includes(field)||row?.[field]==null)return [];
+        const saved=prior?.[field],wanted=row[field];if(!Number.isFinite(Number(wanted))||legacySame(JSON.stringify(saved??null),JSON.stringify(wanted)))return [];
+        return [meaningful[field]+': '+(saved==null?'':Number(saved).toLocaleString('en-PK')+' on server, ')+Number(wanted).toLocaleString('en-PK')+' on this device'];
+      });
+      return {label,action:change.action,quantities};
+    });
+  }
+  function legacyMatchesChanges(intent,value){
+    const wanted=legacyRowMap(intent.value),found=legacyRowMap(value);
+    if(!wanted||!found||!Array.isArray(intent.changes)||!intent.changes.length)return false;
+    return intent.changes.every(change=>{
+      const row=wanted.get(change.id),saved=found.get(change.id);
+      if(!row||!saved)return false;
+      if(change.action==='add')return legacySame(JSON.stringify([saved]),JSON.stringify([row]),intent.key);
+      return change.action==='edit'&&Array.isArray(change.fields)&&change.fields.length&&change.fields.every(field=>legacySame(JSON.stringify(saved[field]??null),JSON.stringify(row[field]??null)));
+    });
+  }
   async function sharedUpload(key,value,baseVersion,retry){
     if(access.moduleId==='milling'&&access.userId){
       const token=legacyToken(key),prior=originalGet.call(localStorage,token);
-      if(prior&&JSON.parse(prior).value!==value)originalSet.call(localStorage,token+'_history_'+Date.now(),prior);
-      try{originalSet.call(localStorage,token,JSON.stringify({key,value,baseVersion,savedAt:new Date().toISOString()}));}catch{throw Object.assign(new Error('The device recovery copy could not be retained. No request was sent. Keep this page open before retrying.'),{recoveryUnavailable:true});}
+      try{
+        if(!prior||JSON.parse(prior).value!==value){
+          if(prior)originalSet.call(localStorage,token+'_history_'+Date.now(),prior);
+          const baseline=keyVersions.get(key)===baseVersion?committedValues.get(key):undefined;
+          const changes=typeof baseline==='string'?legacyChanges(baseline,value,key):null;
+          originalSet.call(localStorage,token,JSON.stringify({key,value,baseVersion,savedAt:new Date().toISOString(),changes,bagProjection:bagBridgeValues.get(key)===value}));
+        }
+      }catch{throw Object.assign(new Error('The device recovery copy could not be retained. No request was sent. Keep this page open before retrying.'),{recoveryUnavailable:true});}
       if(retry){const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin'}),snapshot=await response.json();
         if(!response.ok||!snapshot.ok||(snapshot.restrictedKeys||[]).includes(key))throw new Error('The previous save could not be checked.');
         if(typeof snapshot.values?.[key]==='string'&&legacySame(snapshot.values[key],value,key)&&Number.isInteger(snapshot.meta?.[key]?.version)&&snapshot.meta[key].version>=baseVersion)return {ok:true,json:async()=>({ok:true,value:snapshot.values[key],keyVersion:snapshot.meta[key].version,revision:snapshot.revision})};
@@ -320,19 +377,38 @@ $sharedBootstrap = <<<'HTML'
     }
     return fetch(endpoint+'?asset_refs=1',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   }
-  async function recoverLegacy(intent){
+  async function readLegacyStatus(intent){
     if(access.moduleId!=='milling'||!access.userId||!allowed(intent.key)||typeof intent.value!=='string'||!Number.isInteger(intent.baseVersion))throw new Error('Invalid original save.');
-    const key=intent.key;if(inFlight.has(key)||(pending.has(key)&&pending.get(key)!==intent.value))throw new Error('This screen contains a different unfinished change. Your original copy is retained.');
-    const read=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin'}),snapshot=await read.json();
+    const key=intent.key;
+    const read=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'}),snapshot=await read.json();
     if(!read.ok||!snapshot.ok||(snapshot.restrictedKeys||[]).includes(key))throw new Error('The saved source could not be checked.');
     const absent=snapshot.values&&snapshot.meta&&!Object.prototype.hasOwnProperty.call(snapshot.values,key)&&!Object.prototype.hasOwnProperty.call(snapshot.meta,key);
     const version=absent?0:snapshot.meta?.[key]?.version,value=absent?'[]':snapshot.values?.[key];if(!Number.isInteger(version)||typeof value!=='string')throw new Error('The source/version was not confirmed.');
-    if(!legacySame(value,intent.value,key)){
-      if(version!==intent.baseVersion)throw new Error('The source changed after this original save. Keep the recovery copy and review the saved records; it will not overwrite newer work.');
-      directSet(key,intent.value);pending.set(key,intent.value);queuedBase.set(key,version);await saveNow({key,value:intent.value});
-    }else{directSet(key,value);committedValues.set(key,value);receipts.set(key,value);keyVersions.set(key,version);pending.delete(key);queuedBase.delete(key);}
-    const token=legacyToken(key),stored=originalGet.call(localStorage,token);if(stored&&JSON.parse(stored).value===intent.value)originalRemove.call(localStorage,token);
-    notifyRemote([key]);return {ok:true};
+    const same=legacySame(value,intent.value,key),known=Array.isArray(intent.changes);
+    const status=same||(version>intent.baseVersion&&known&&legacyMatchesChanges(intent,value))?'saved':version===intent.baseVersion&&!intent.bagProjection?'retry':'review';
+    const changes=known?intent.changes:legacyChanges(value,intent.value,key);
+    return {status,value,version,records:legacyDetails(key,changes,intent.value,value),count:changes?.length??null,originalIdentified:known||version===intent.baseVersion};
+  }
+  function clearLegacyCopy(intent){
+    const token=legacyToken(intent.key),stored=originalGet.call(localStorage,token);
+    if(stored&&JSON.parse(stored).value===intent.value)originalRemove.call(localStorage,token);
+  }
+  async function inspectLegacy(intent){
+    const {status,records,count,originalIdentified}=await readLegacyStatus(intent);
+    if(status==='saved'&&!pending.has(intent.key)&&!inFlight.has(intent.key))clearLegacyCopy(intent);
+    return {status,records,count,originalIdentified};
+  }
+  async function recoverLegacy(intent){
+    const key=intent.key;if(inFlight.has(key)||(pending.has(key)&&pending.get(key)!==intent.value))throw new Error('This screen contains a different unfinished change. Your original copy is retained.');
+    const {status,value,version}=await readLegacyStatus(intent);
+    if(inFlight.has(key)||(pending.has(key)&&pending.get(key)!==intent.value))throw new Error('A different save began while checking. Check the original again.');
+    if(status==='review')throw new Error('The source changed after this original save. The device copy is retained for review.');
+    if(status==='retry'){
+      directSet(key,intent.value);pending.set(key,intent.value);queuedBase.set(key,version);await saveSelected({key,value:intent.value},new Set([key]));
+    }else{
+      directSet(key,value);committedValues.set(key,value);receipts.set(key,value);keyVersions.set(key,version);pending.delete(key);queuedBase.delete(key);failedKeys.delete(key);
+    }
+    clearLegacyCopy(intent);notifyRemote([key]);return {ok:true};
   }
   function flush(retry=true,keys=null){
     const retryKeys=new Set([...failedKeys].filter(key=>!keys||keys.has(key)));
@@ -352,7 +428,7 @@ $sharedBootstrap = <<<'HTML'
       inFlight.add(key);
       sharedUpload(key,value,sentBase,retryKeys.has(key))
         .then(async response=>{const result=await response.json();if(response.ok===false&&result.ok)throw new Error('Invalid save response');return result}).then(r=>{inFlight.delete(key);if(r.ok){if(typeof r.value!=='string'||!Number.isInteger(r.keyVersion)||(r.keyVersion<sentBase||(r.keyVersion===sentBase&&!legacySame(r.value,value,key))))throw new Error('Incomplete acknowledgement');if(access.moduleId==='milling'&&['tt30ship','tt35exload','tt40exinstructions','tt39physicalconfirmations'].includes(key)&&!legacySame(r.value,value,key))throw new Error('The physical source facts were not confirmed');revision=Math.max(revision,Number(r.revision||0));keyVersions.set(key,r.keyVersion);receipts.set(key,value);committedValues.set(key,typeof r.value==='string'?r.value:value);if(access.moduleId==='milling'&&access.userId){const token=legacyToken(key),stored=originalGet.call(localStorage,token);if(stored&&JSON.parse(stored).value===value)originalRemove.call(localStorage,token);}if(pending.has(key))queuedBase.set(key,Number(keyVersions.get(key)||0));else queuedBase.delete(key);markSaveState('Saved');if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function')dispatchEvent(new CustomEvent('tt:shared-saved',{detail:{key}}));if(pending.size)flush(false,keys);settleCommits();return}if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=r.conflict?'This record changed elsewhere. Reload and review it before retrying.':(r.error||'The change was not saved.');showSyncError(message,!!r.conflict);settleCommits(message,key)})
-        .catch(error=>{inFlight.delete(key);if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=error?.recoveryUnavailable?error.message:'The save was not confirmed. Check the connection, then confirm the original save before entering it again.';showSyncError(message);window.TT_MILL_SHARED_RECOVERY?.show();settleCommits(message,key)});
+        .catch(error=>{inFlight.delete(key);if(!pending.has(key))pending.set(key,value);failedKeys.add(key);const message=error?.recoveryUnavailable?error.message:'The save was not confirmed. Use Check server to verify the original entry before retrying.';showSyncError(message);window.TT_MILL_SHARED_RECOVERY?.show();settleCommits(message,key)});
     }
   }
   // Local form changes stay local. Only an explicit final workflow action
@@ -589,7 +665,7 @@ $sharedBootstrap = <<<'HTML'
       return identity?value:true;
     }finally{inFlight.delete(key);saveHolds--;waiting();}
   }
-  window.TT_SHARED_SYNC={deleteMillRecord,recoverLegacy,commitContractChanges,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,saveContainerLoading,syncSavedContainerLoading,bridgeContainerLoading:millToExports,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
+  window.TT_SHARED_SYNC={deleteMillRecord,inspectLegacy,recoverLegacy,commitContractChanges,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,saveContainerLoading,syncSavedContainerLoading,bridgeContainerLoading:millToExports,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
     if(access.moduleId!=='exports'||!allowed(EXPORT_STORE)||typeof matches!=='function')return false;
     const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'}),snapshot=await response.json();
     const value=snapshot.values?.[EXPORT_STORE],version=snapshot.meta?.[EXPORT_STORE]?.version;

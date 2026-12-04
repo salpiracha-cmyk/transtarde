@@ -8,10 +8,19 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{JSDOM}=require
  }
  let {dom,w}=fixture();const value='[{"id":101,"containers":[{"id":"LOAD-1","truck":"FIX-123"}]}]';w.localStorage.setItem('tt30ship',value);await assert.rejects(w.TT_SHARED_SYNC.saveNow(),/not confirmed/);const raw=w.localStorage.getItem('tt_ui_mill_shared_pending_7_tt30ship');assert(raw);assert.equal(w.draft.value,'current draft');lost=false;await w.TT_SHARED_SYNC.saveNow();assert.equal(posts,1,'Retry after lost ACK duplicated the legacy source write');assert.equal(w.localStorage.getItem('tt_ui_mill_shared_pending_7_tt30ship'),null);dom.window.close();
  // An original recovery survives reload; confirming an already saved value is GET-only.
- ({dom,w}=fixture());w.localStorage.setItem('tt_ui_mill_shared_pending_7_tt30ship',raw);w.TT_MILL_SHARED_RECOVERY.show();w.document.querySelector('[data-mill-shared-recovery] button').click();await new Promise(r=>setTimeout(r,15));assert.equal(posts,1);assert.equal(w.draft.value,'current draft');assert(w.document.querySelector('[data-mill-shared-recovery]').textContent.includes('confirmed on server'));dom.window.close();
+ ({dom,w}=fixture());w.localStorage.setItem('tt_ui_mill_shared_pending_7_tt30ship',raw);w.TT_MILL_SHARED_RECOVERY.show();await new Promise(r=>setTimeout(r,15));assert.equal(posts,1);assert.equal(w.draft.value,'current draft');assert(w.document.querySelector('[data-mill-shared-recovery]').textContent.includes('Saved on server'));assert.equal(w.localStorage.getItem('tt_ui_mill_shared_pending_7_tt30ship'),null);dom.window.close();
+ // A later, unrelated saved row does not invalidate the original matching record.
+ values.tt30ship=JSON.stringify([...JSON.parse(values.tt30ship),{id:202,containers:[]}]);versions.tt30ship++;
+ ({dom,w}=fixture());const matched=await w.TT_SHARED_SYNC.inspectLegacy(JSON.parse(raw));assert.equal(matched.status,'saved');assert.equal(posts,1);dom.window.close();
  // A newer source must never be overwritten by a retained old collection snapshot.
  ({dom,w}=fixture());values.tt30ship='[{"id":101,"changed":"by another operator"}]';versions.tt30ship++;await assert.rejects(w.TT_SHARED_SYNC.recoverLegacy(JSON.parse(raw)),/source changed/);assert.equal(posts,1);assert(values.tt30ship.includes('another operator'));dom.window.close();
  // A never-posted, unchanged source can be explicitly recovered once.
- values={tt30ship:'[]'};versions={tt30ship:1};({dom,w}=fixture());await w.TT_SHARED_SYNC.recoverLegacy({key:'tt30ship',value,baseVersion:1});assert.equal(posts,2);assert.equal(JSON.parse(values.tt30ship)[0].containers[0].truck,'FIX-123');dom.window.close();
+ values={tt30ship:'[]'};versions={tt30ship:1};({dom,w}=fixture());const original={key:'tt30ship',value,baseVersion:1};assert.equal((await w.TT_SHARED_SYNC.inspectLegacy(original)).status,'retry');assert.equal(posts,1);await w.TT_SHARED_SYNC.recoverLegacy(original);assert.equal(posts,2);assert.equal(JSON.parse(values.tt30ship)[0].containers[0].truck,'FIX-123');dom.window.close();
+ // An older bag copy with no recorded base delta lists server differences but has no replay action.
+ const bag={id:40,poNo:'PO-40',brand:'QA MARK',supplier:'QA Supplier',received:100};
+ values={tt30bags:JSON.stringify([{...bag,received:80}])};versions={tt30bags:6};({dom,w}=fixture());
+ const bagToken='tt_ui_mill_shared_pending_7_tt30bags';w.localStorage.setItem(bagToken,JSON.stringify({key:'tt30bags',value:JSON.stringify([bag]),baseVersion:5,savedAt:'2026-12-03T09:56:42.400Z'}));
+ w.TT_MILL_SHARED_RECOVERY.show();await new Promise(r=>setTimeout(r,15));const notice=w.document.querySelector('[data-mill-shared-recovery]');
+ assert.match(notice.textContent,/Export bag orders/);assert.match(notice.textContent,/PO-40.*QA MARK/);assert.match(notice.textContent,/80 on server, 100 on this device/);assert.match(notice.textContent,/did not record which rows were edited/);assert(notice.querySelectorAll('button')[1].hidden);assert(w.localStorage.getItem(bagToken));assert.equal(posts,2);dom.window.close();
  console.log('PASS durable legacy-source intent before POST, lost-ACK GET-only confirmation, reload recovery with current draft retained, stale-source overwrite rejection and explicit unchanged-source replay');
 })().catch(e=>{console.error(e);process.exitCode=1});
