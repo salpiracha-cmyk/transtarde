@@ -205,7 +205,7 @@ body,body label,body input,body textarea,body select,body button,body td,body th
  </div>
  <div class="r5" style="margin-top:10px">
   <label>Output bags<input id="paltaiOutputBags" inputmode="decimal"></label>
-  <label>Output bag size (kg)<input id="paltaiOutputSize" inputmode="decimal"></label>
+  <label>Output bag size (kg)<input id="paltaiOutputSize" inputmode="decimal" onchange="refreshStandalonePaltai()"></label>
   <label>Source bag size (kg)<input id="paltaiSourceSize" inputmode="decimal"></label>
   <label>Sweeping (kg)<input id="paltaiSweepingKg" inputmode="decimal"></label>
   <label id="paltaiRateField">Labour rate per output bag<input id="paltaiStandaloneRate" inputmode="decimal"></label>
@@ -2299,7 +2299,7 @@ async function refreshStandalonePaltai({preserveStatus=false}={}){
  paltaiContext=null;paltaiSave.disabled=true;
  if(!date||date>today()){paltaiStatus.textContent='Enter the actual date the rice was repacked.';return;}
  if(!preserveStatus)paltaiStatus.textContent='Checking saved stock and labour bills…';
- const query=new URLSearchParams({entity:scope.entity,millName:scope.millName,date,to,contractorId});
+ const query=new URLSearchParams({entity:scope.entity,millName:scope.millName,date,to,contractorId,outputBagSize:paltaiOutputSize.value});
  try{
   const response=await fetch('/api/paltai_context.php?'+query,{credentials:'same-origin',cache:'no-store'}),result=await response.json();
   if(serial!==paltaiRead||paltaiPanel.classList.contains('hidden'))return;
@@ -2596,8 +2596,15 @@ function computedStockRows(entityOverride){
  prod.filter(inScope).forEach(x=>{let input=0,finished=millProductIdentity(x.baseVariety||x.variety,'FINISHED',x.riceType||'');(x.rows||[]).forEach(r=>{if(!isOperationalProductionRow(r)||r.noStockPost)return;let kg=(+r.bags||0)*(+r.bagWeight||0)+(+r.loadingAdjustmentKg||0),name=String(r.product||'Unknown'),primary=name.toUpperCase().startsWith('READY RICE'),brand=primary?name.replace(/^READY RICE\s*[—-]\s*/i,'').trim():'';if(x.recoveryVersion)kg=window.TT_PRODUCTION_RECOVERY.outputKg(r);add(primary?(r.displayName||finished.displayName)+(brand?' — '+brand:''):name,kg);input+=kg});let inputIdentity=millProductIdentity(x.baseVariety||x.variety,x.inputStage||'RAW',x.riceType||'');if(x.recoveryVersion)input=window.TT_PRODUCTION_RECOVERY.savedInputKg(x);add(x.inputStockName||inputIdentity.displayName,-input)});
  let local=get(STORE_LOCALSALES,[]);local.filter(inScope).forEach(x=>{let kg=(x.loads||[]).reduce((a,l)=>a+stockCargoKg(l,'local'),0),k=x.product==='Ready Rice'?resolveStockKey(m,'Local Bags','ready',x):resolveStockKey(m,x.product);add(k,-kg)});
  get(STORE_EXPORTERSALE,defaultExporterSales()).filter(inScope).forEach(x=>{let kg=(x.containers||[]).reduce((a,c)=>a+stockCargoKg(c,'exporter'),0);if(!kg)return;let k=x.product==='Ready Rice'?resolveStockKey(m,x.brand,'ready',x):resolveStockKey(m,x.brand||x.product,'b2',x);add(k,-kg)});
- get(STORE_SHIP,defaultShipments()).filter(inScope).forEach(x=>{let kg=(x.containers||[]).reduce((n,c)=>n+stockCargoKg(c,'shipment'),0);if(kg)add(resolveStockKey(m,x.brand,'ready',x),-kg)});
- get(STORE_STOCKADJ,[]).filter(inScope).forEach(a=>{let rawKey=a.rawStockName||((/(^|\s)RAW RICE$/i.test(String(a.brand||'')))?a.brand:'')||rawKeys()[0]||'RAW RICE';if(a.type==='Paltai Transfer'){let fk=a.paltaiVersion?a.from:String(a.from||'').startsWith('Ready Rice — ')||String(a.from||'').startsWith('B2 — ')?a.from:resolveStockKey(m,a.from,'ready',a),tk=a.paltaiVersion?a.to:String(a.to||'').startsWith('Ready Rice — ')||String(a.to||'').startsWith('B2 — ')?a.to:resolveStockKey(m,a.to,'ready',a);add(fk,-(+a.sourceDeductionKg||+a.weightKg||0));add(tk,+a.weightKg||0);add(rawKey,+a.sweepingKg||0);return}if((a.stockName||a.brand)&&+a.readyRiceKg)add(a.stockName||resolveStockKey(m,a.brand,'ready',a),+a.readyRiceKg);if(+a.rawRiceKg)add(rawKey,+a.rawRiceKg);if(+a.arrivalKg)add(rawKey,+a.arrivalKg);if(a.byProducts)Object.entries(a.byProducts).forEach(([n,q])=>add(resolveStockKey(m,n,n==='B2'?'b2':'',a),+q||0))});
+ const adjustments=get(STORE_STOCKADJ,[]).filter(inScope);
+ const repacked=new Set(adjustments.filter(a=>a.type==='Paltai Transfer'&&a.paltaiVersion===2).map(a=>a.to));
+ get(STORE_SHIP,defaultShipments()).filter(inScope).forEach(x=>{
+  const kg=(x.containers||[]).reduce((n,c)=>n+stockCargoKg(c,'shipment'),0);
+  if(!kg)return;
+  const instructed=x.stockSourceName||millProductIdentity(x.baseVariety||x.displayName||x.variety||'','FINISHED',x.riceType||'').displayName+(x.brand?' — '+x.brand:'');
+  add(x.stockSourceName||(repacked.has(instructed)?instructed:resolveStockKey(m,x.brand,'ready',x)),-kg);
+ });
+ adjustments.forEach(a=>{let rawKey=a.rawStockName||((/(^|\s)RAW RICE$/i.test(String(a.brand||'')))?a.brand:'')||rawKeys()[0]||'RAW RICE';if(a.type==='Paltai Transfer'){let fk=a.paltaiVersion?a.from:String(a.from||'').startsWith('Ready Rice — ')||String(a.from||'').startsWith('B2 — ')?a.from:resolveStockKey(m,a.from,'ready',a),tk=a.paltaiVersion?a.to:String(a.to||'').startsWith('Ready Rice — ')||String(a.to||'').startsWith('B2 — ')?a.to:resolveStockKey(m,a.to,'ready',a);add(fk,-(+a.sourceDeductionKg||+a.weightKg||0));add(tk,+a.weightKg||0);add(rawKey,+a.sweepingKg||0);return}if((a.stockName||a.brand)&&+a.readyRiceKg)add(a.stockName||resolveStockKey(m,a.brand,'ready',a),+a.readyRiceKg);if(+a.rawRiceKg)add(rawKey,+a.rawRiceKg);if(+a.arrivalKg)add(rawKey,+a.arrivalKg);if(a.byProducts)Object.entries(a.byProducts).forEach(([n,q])=>add(resolveStockKey(m,n,n==='B2'?'b2':'',a),+q||0))});
  return Object.entries(m).filter(([,kg])=>Math.abs(kg)>0.0001).map(([name,kg])=>({name:name==='Arrival'?'RAW RICE':name,kg,bags:0}))
 }
 let physicalStockRequest=0,physicalStockTargets=[];

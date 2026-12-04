@@ -86,7 +86,7 @@ function pt_covered_bill(array $bills,array $transfer):?array {
             if(!preg_match('/\bpaltai\b/i',$label))continue;
             $brand=trim((string)(array_slice(explode(' — ',(string)($transfer['to']??'')),-1)[0]??''));
             $generic=preg_match('/^paltai(?:\s+(\d+(?:\.\d+)?)\s*-?\s*kg)?(?:\s+bags?)?$/i',$label,$match);
-            $sameBagSize=!isset($match[1])||abs((float)$match[1]-(float)($transfer['outputBagSize']??$match[1]))<.001;
+            $sameBagSize=!isset($match[1])||abs((float)$match[1]-(float)($transfer['outputBagSize']??0))<.001;
             $sameBrand=$brand!==''&&preg_match('/(?<![\pL\pN])'.preg_quote($brand,'/').'(?![\pL\pN])/iu',$label);
             if(($generic&&$sameBagSize)||$sameBrand)$historical??=$bill;
         }

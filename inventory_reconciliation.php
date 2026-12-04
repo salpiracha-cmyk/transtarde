@@ -321,10 +321,13 @@ function tt_inv_stock(array $values,array $scope, ?callable $observe=null): arra
         $kg=array_sum(array_map(static fn($x)=>tt_inv_cargo_kg($x,'exporter'),(array)($r['containers']??[])));
         $add(!empty($r['stockSourceName'])?(string)$r['stockSourceName']:(($r['product']??'')==='Ready Rice'?tt_inv_resolve_stock($m,$r):(string)($r['brand']??$r['product']??'Unknown')),-$kg);
     }
+    $adjustments=tt_inv_rows($values,'tt32stockadj');$repacked=[];
+    foreach($adjustments as $r)if(($r['type']??'')==='Paltai Transfer'&&($r['paltaiVersion']??0)===2&&tt_inv_same_scope($scope,$r))$repacked[$r['to']]=true;
     foreach(tt_inv_rows($values,'tt30ship')as$i=>$r)if(tt_inv_same_scope($scope,$r)){$source('tt30ship',$r,$i,'Export loading');$context['parts']=array_map(static fn($x)=>['date'=>(string)($x['date']??(substr((string)($x['gateTime']??''),0,10)?:($r['date']??''))),'kg'=>-tt_inv_cargo_kg($x,'shipment')],(array)($r['containers']??[]));
-        $kg=array_sum(array_map(static fn($x)=>tt_inv_cargo_kg($x,'shipment'),(array)($r['containers']??[])));$add(tt_inv_resolve_stock($m,$r),-$kg);
+        $kg=array_sum(array_map(static fn($x)=>tt_inv_cargo_kg($x,'shipment'),(array)($r['containers']??[])));
+        $instructed=tt_inv_resolve_stock([],$r);$add(isset($repacked[$instructed])?$instructed:tt_inv_resolve_stock($m,$r),-$kg);
     }
-    foreach(tt_inv_rows($values,'tt32stockadj')as$i=>$r){if(!tt_inv_same_scope($scope,$r))continue;$source('tt32stockadj',$r,$i,!empty($r['openingStock'])?'Opening stock':(match($r['type']??''){'Return to Production'=>'Return to production','Paltai Transfer'=>'Paltai transfer',default=>'Stock adjustment'}));
+    foreach($adjustments as$i=>$r){if(!tt_inv_same_scope($scope,$r))continue;$source('tt32stockadj',$r,$i,!empty($r['openingStock'])?'Opening stock':(match($r['type']??''){'Return to Production'=>'Return to production','Paltai Transfer'=>'Paltai transfer',default=>'Stock adjustment'}));
         if(($r['type']??'')==='Paltai Transfer'){$add((string)$r['from'],-(float)($r['sourceDeductionKg']??$r['weightKg']??0));$add((string)$r['to'],(float)($r['weightKg']??0));$add((string)($r['rawStockName']??'RAW RICE'),(float)($r['sweepingKg']??0));continue;}
         if(!empty($r['readyRiceKg']))$add((string)($r['stockName']??$r['brand']??'Unknown'),(float)$r['readyRiceKg']);
         if(!empty($r['rawRiceKg']))$add((string)($r['rawStockName']??'RAW RICE'),(float)$r['rawRiceKg']);

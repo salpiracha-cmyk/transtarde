@@ -61,7 +61,8 @@ try{
         if(count($history)>=10)break;
     }
     $contractor=$contractors[(string)($_GET['contractorId']??'')]??'';$to=(string)($_GET['to']??'');
-    $coverage=$contractor!==''&&in_array($to,$destinations,true)?pt_context_bill_status(pt_covered_bill($bills,$scope+['date'=>$date,'to'=>$to,'labourContractor'=>$contractor]),$books):null;
+    $outputBagSize=(float)($_GET['outputBagSize']??0);
+    $coverage=$contractor!==''&&in_array($to,$destinations,true)?pt_context_bill_status(pt_covered_bill($bills,$scope+['date'=>$date,'to'=>$to,'labourContractor'=>$contractor,'outputBagSize'=>$outputBagSize]),$books):null;
     pt_context_response(['ok'=>true,'date'=>$date,'sources'=>$sources,'destinations'=>$destinations,'contractors'=>(object)$contractors,'coverage'=>$coverage,'history'=>$history]);
 }catch(Throwable $e){
     error_log('Paltai context: '.$e->getMessage());pt_context_response(['ok'=>false,'error'=>'The saved Paltai stock and labour information could not be checked.'],500);
