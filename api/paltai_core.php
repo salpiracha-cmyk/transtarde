@@ -16,15 +16,22 @@ function pt_prepare(array $values,array $row,?array $before,array $accepted,stri
     $date=(string)$row['date'];$today=(new DateTimeImmutable($now))->setTimezone(new DateTimeZone('Asia/Karachi'))->format('Y-m-d');
     if($date>$today)throw new InvalidArgumentException('Enter the actual Paltai date, today or earlier.');
     $current=$values;$current['tt32stockadj']=tt_inv_json($accepted);$available=pt_available_stock($current,$row,$date);
-    unset($row['sourceProduct']);
+    $selectedProduct=(string)($row['sourceProduct']??'');unset($row['sourceProduct']);
     if($version===2&&tt_inv_is_byproduct($from)){
-        $source=pt_broken_origin($current,$row,$from,$date);
-        if(!$source)throw new DomainException('This broken-rice bag marking does not identify one saved rice variety at this mill. Check the source stock before saving.');
-        $available[$from]=min($available[$from]??0,pt_physical_available($current,$row,$date)[$source]??0);
+        $choices=pt_broken_source_balances($current,$row,$date,$available)[$from]??[];
+        $source=$selectedProduct!==''?$selectedProduct:(count($choices)===1?array_key_first($choices):'');
+        if(!isset($choices[$source]))throw new DomainException('Select the exact broken-rice variety and bag marking from saved stock.');
+        $available[$from]=$choices[$source];
         $row['sourceProduct']=$source;
         $variety=explode(' — ',$source,2)[0];
         $correctRaw=tt_product_display('RICE',tt_product_base($variety),'RAW',tt_product_type_from_name($variety));
         if($raw!==$correctRaw)throw new DomainException('Reopen Paltai and choose the saved rice variety before saving.');
+        if(tt_inv_is_byproduct($to)){
+            $destination=pt_broken_origin($current,$row,$to,$date);
+            if($destination&&$destination!==$source)throw new DomainException('The source and destination must use the same broken-rice variety.');
+        }elseif(!in_array($to,pt_broken_export_routes($current,$row)[$source]??[],true)){
+            throw new DomainException('Choose a 100% broken export brand for the same variety, or a broken-rice bag marking.');
+        }
     }
     if($deduct>($available[$from]??0)+.001)throw new InvalidArgumentException('Paltai exceeds the saved source stock available on that date at this company and mill.');
     if($version===2){
@@ -51,24 +58,44 @@ function pt_contractors(array $masters,string $entity):array {
 }
 
 function pt_available_stock(array $values,array $scope,string $date):array {
-    return pt_stock_by_date($values,$scope,$date,'tt_inv_stock');
-}
-
-function pt_physical_available(array $values,array $scope,string $date):array {
-    return pt_stock_by_date($values,$scope,$date,'tt_inv_physical_company_stock');
-}
-
-function pt_stock_by_date(array $values,array $scope,string $date,callable $readStock):array {
     $dated=[];
-    $stock=$readStock($values,$scope,static function(array $event)use(&$dated,$date):void{
-        $parts=$event['parts']??[$event];
-        foreach($parts as $part){
-            $day=$part['date']??'';$kg=(float)($part['kg']??0);
-            if(($day!==''&&$day<=$date)||($day===''&&($event['kind']==='Opening stock'||$kg<0)))$dated[$event['product']]=($dated[$event['product']]??0)+$kg;
-        }
+    $stock=tt_inv_stock($values,$scope,static function(array $event)use(&$dated,$date):void{
+        $dated[$event['product']]=($dated[$event['product']]??0)+pt_event_kg_by_date($event,$date);
     });
     foreach($stock as $name=>$kg)$stock[$name]=round(min($kg,$dated[$name]??0),3);
     return $stock;
+}
+
+function pt_event_kg_by_date(array $event,string $date):float {
+    $dated=0.;
+    foreach($event['parts']??[$event] as $part){
+        $day=$part['date']??'';$kg=(float)($part['kg']??0);
+        if(($day!==''&&$day<=$date)||($day===''&&($event['kind']==='Opening stock'||$kg<0)))$dated+=$kg;
+    }
+    return $dated;
+}
+
+/** Availability is restricted to the named bag marking, rice variety, company and mill. */
+function pt_broken_source_balances(array $values,array $scope,string $date,array $available):array {
+    $dated=[];$byMarking=[];
+    $physical=tt_inv_physical_company_stock($values,$scope,static function(array $event)use(&$dated,&$byMarking,$date):void{
+        $product=$event['product'];$marking=$event['sourceStockName'];$kg=pt_event_kg_by_date($event,$date);
+        $dated[$product]=($dated[$product]??0)+$kg;
+        if(!tt_inv_is_byproduct($marking))return;
+        $bucket=$byMarking[$marking][$product]??['current'=>0.,'dated'=>0.];
+        $byMarking[$marking][$product]=['current'=>$bucket['current']+$event['kg'],'dated'=>$bucket['dated']+$kg];
+    });
+    $result=[];
+    foreach($byMarking as $marking=>$products){
+        $unknown=0.;
+        foreach($products as $product=>$balance)if(str_starts_with($product,'UNASSIGNED VARIETY'))$unknown+=min(0.,$balance['current'],$balance['dated']);
+        foreach($products as $product=>$balance){
+            if(str_starts_with($product,'UNASSIGNED VARIETY'))continue;
+            $kg=round(min($available[$marking]??0,min($balance['current'],$balance['dated'])+$unknown,$physical[$product]??0,$dated[$product]??0),3);
+            if($kg>0)$result[$marking][$product]=$kg;
+        }
+    }
+    return $result;
 }
 
 /** Resolve a legacy bag marking from its own dated production and stock records. */

@@ -2305,7 +2305,7 @@ async function refreshStandalonePaltai({preserveStatus=false}={}){
   if(serial!==paltaiRead||paltaiPanel.classList.contains('hidden'))return;
   if(!response.ok||!result.ok)throw Error(result.error||'Saved Paltai information could not be checked.');
   const options=(select,items,old,label)=>{select.replaceChildren(new Option(label,''),...items.map(([value,text])=>new Option(text,value)));select.value=items.some(([value])=>value===old)?old:'';};
-  options(paltaiFrom,result.sources.map(x=>[x.name,(x.label||x.name)+' ('+x.kg.toLocaleString()+' kg)']),from,'Select source stock');
+  options(paltaiFrom,result.sources.map(x=>[x.key||x.name,(x.label||x.name)+' ('+x.kg.toLocaleString()+' kg)']),from,'Select source stock');
   options(paltaiTo,result.destinations.map(name=>[name,name]),to,'Select destination stock');
   options(paltaiContractor,Object.entries(result.contractors),contractorId,'Select contractor');
   paltaiContext={...result,millName:scope.millName,entity:scope.entity};paltaiSave.disabled=false;
@@ -2317,14 +2317,15 @@ async function refreshStandalonePaltai({preserveStatus=false}={}){
  }catch(error){if(serial===paltaiRead)paltaiStatus.textContent=error.message;}
 }
 async function confirmStandalonePaltai(){
- const bags=Number(paltaiOutputBags.value),out=Number(paltaiOutputSize.value),src=Number(paltaiSourceSize.value),sweep=Number(paltaiSweepingKg.value),from=paltaiFrom.value,to=paltaiTo.value;
+ const bags=Number(paltaiOutputBags.value),out=Number(paltaiOutputSize.value),src=Number(paltaiSourceSize.value),sweep=Number(paltaiSweepingKg.value),to=paltaiTo.value;
+ const source=paltaiContext?.sources.find(row=>(row.key||row.name)===paltaiFrom.value),from=source?.name;
  const date=paltaiDate.value,scope=paltaiScope(),labourContractorId=paltaiContractor.value,labourContractor=paltaiContext?.contractors[labourContractorId],rate=paltaiRateField.hidden?0:Number(paltaiStandaloneRate.value);
  if(!paltaiContext||paltaiContext.date!==date||paltaiContext.entity!==scope.entity||paltaiContext.millName!==scope.millName||!labourContractor||!from||!to||from===to){paltaiStatus.textContent='Select the actual date, different source and destination stocks, and the labour contractor.';return;}
  if(![bags,out,src,sweep,rate].every(Number.isFinite)||bags<=0||out<=0||src<=0||sweep<0||rate<0){paltaiStatus.textContent='Enter positive output bags and bag sizes, and any sweeping or agreed labour rate.';return;}
- const kg=bags*out,sourceDeductionKg=kg+sweep,source=paltaiContext.sources.find(row=>row.name===from),available=source?.kg||0;
+ const kg=bags*out,sourceDeductionKg=kg+sweep,available=source.kg;
  if(sourceDeductionKg>available+.001){paltaiStatus.textContent='Paltai exceeds the source stock available on the selected date.';return;}
  const sourceName=from.split(' — ')[0],rawStockName=source?.rawStockName||millProductIdentity(/ Rice$/i.test(sourceName)?sourceName:prodVariety.value,'RAW').displayName;
- const rec={id:Date.now(),...scope,date,type:'Paltai Transfer',paltaiVersion:2,from,to,weightKg:kg,sweepingKg:sweep,rawRiceKg:sweep,rawStockName,sourceDeductionKg,sourceBagSize:src,sourceBags:sourceDeductionKg/src,currentBrandBags:bags,outputBagSize:out,labourRate:rate,labourContractorId,labourContractor,time:nowText(),system:true};
+ const rec={id:Date.now(),...scope,date,type:'Paltai Transfer',paltaiVersion:2,from,to,weightKg:kg,sweepingKg:sweep,rawRiceKg:sweep,rawStockName,sourceDeductionKg,sourceBagSize:src,sourceBags:sourceDeductionKg/src,currentBrandBags:bags,outputBagSize:out,labourRate:rate,labourContractorId,labourContractor,time:nowText(),system:true,...(source.sourceProduct?{sourceProduct:source.sourceProduct}:{})};
  return window.TT_MILL_ACTION_SAVE.save(STORE_STOCKADJ,rec,{label:'Paltai transfer',onSaved:()=>{
   paltaiStatus.textContent='Paltai saved.';
   for(const input of [paltaiOutputBags,paltaiOutputSize,paltaiSourceSize,paltaiSweepingKg,paltaiStandaloneRate])input.value='';

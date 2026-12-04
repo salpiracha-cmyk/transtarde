@@ -68,19 +68,16 @@ try{
         }
         pt_context_response(['ok'=>true,'work'=>$work]);
     }
-    $stock=pt_available_stock($values,$scope,$date);$physical=null;
+    $stock=pt_available_stock($values,$scope,$date);$broken=pt_broken_source_balances($values,$scope,$date,$stock);
     $destinations=pt_destinations($values,$scope,$stock);$sources=[];
     foreach($destinations as $name){
         $kg=$stock[$name]??0;if($kg<=0)continue;
-        $source=['name'=>$name,'kg'=>$kg];
-        if(tt_inv_is_byproduct($name)){
-            $product=pt_broken_origin($values,$scope,$name,$date);if(!$product)continue;
-            $physical??=pt_physical_available($values,$scope,$date);$source['kg']=min($kg,$physical[$product]??0);
-            if($source['kg']<=0)continue;
-            $variety=explode(' — ',$product,2)[0];$source['label']=$variety.' — '.$name;
-            $source['rawStockName']=tt_product_display('RICE',tt_product_base($variety),'RAW',tt_product_type_from_name($variety));
+        if(!tt_inv_is_byproduct($name)){$sources[]=['name'=>$name,'kg'=>$kg];continue;}
+        foreach($broken[$name]??[] as $product=>$sourceKg){
+            $variety=explode(' — ',$product,2)[0];
+            $sources[]=['name'=>$name,'key'=>tt_inv_json([$name,$product]),'label'=>$variety.' — '.$name,'kg'=>$sourceKg,'sourceProduct'=>$product,
+                'rawStockName'=>tt_product_display('RICE',tt_product_base($variety),'RAW',tt_product_type_from_name($variety))];
         }
-        $sources[]=$source;
     }
     $bills=tt_inv_rows($values,'tt38labourbills');$books=ml_read_accounts();$history=[];
     $transfers=tt_inv_rows($values,'tt32stockadj');$work=pt_bill_coverage($bills,$transfers);

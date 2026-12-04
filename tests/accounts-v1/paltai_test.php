@@ -76,7 +76,10 @@ $trial=$batch;$trial['tt32stockadj']='[]';$canonical=array_replace($repack,['to'
 pt_check(tt_inv_rows($new,'tt32stockadj')[0]['sourceProduct']==='IRRI-6 White Rice — B2','New B2 transfers persist the confirmed source variety');
 pt_check(tt_inv_physical_company_stock($new,$scope)===$stock,'New and legacy transfers reconcile to the same physical totals');
 $otherRice=array_replace($produce,['id'=>'other-broken','baseVariety'=>'PK-386','rows'=>[['product'=>'B2 — LOCAL','bags'=>20,'bagWeight'=>50]]]);
-pt_reject(fn()=>$save(array_replace($trial,['tt30prod'=>tt_inv_json([$produce,$otherRice])]),[$canonical]),'An ambiguous legacy marking must not draw the wrong variety');
+$mixed=array_replace($trial,['tt30prod'=>tt_inv_json([$produce,$otherRice])]);
+pt_reject(fn()=>$save($mixed,[$canonical]),'An unqualified marking must not draw a different variety');
+$selected=$save($mixed,[array_replace($canonical,['sourceProduct'=>'IRRI-6 White Rice — B2'])]);
+pt_check(tt_inv_physical_company_stock($selected,$scope)['PK-386 White Rice — B2']===1000.0,'Selecting the exact IRRI-6 marking keeps another variety intact');
 $normal=$batch;$normal['transtrade_export_v3_operational']=tt_inv_json(['contracts'=>[['ref'=>'CONTRACT-B2','broken'=>'5% Broken']]]);
 pt_check(tt_inv_physical_company_stock($normal,$scope)[$target]===-790.0,'100% broken bag stock cannot satisfy a different quality');
 
@@ -88,6 +91,7 @@ pt_check($coverage['next-broken']['pendingKg']===500.0,'A historical quantity ca
 $partialValues=array_replace($batch,['tt38labourbills'=>tt_inv_json([$partial])]);
 $residual=array_replace($next,['lines'=>[['label'=>'Paltai DEST','paltaiSourceId'=>'saved-broken','qty'=>7,'basis'=>'Per Bag','rate'=>9]]]);
 pt_reject(fn()=>pt_guard_new_bill($partialValues,tt_inv_json([$partial,array_replace($residual,['lines'=>[array_replace($residual['lines'][0],['qty'=>20])]])])),'A new bill must reject the already billed part');
+pt_reject(fn()=>pt_guard_new_bill($partialValues,tt_inv_json([$partial,array_replace($residual,['lines'=>[['label'=>'Paltai Broken DEST','qty'=>500,'basis'=>'Per 50 kg']]])])),'A matching manual line must not bypass the residual guard');
 pt_guard_new_bill($partialValues,tt_inv_json([$partial,$residual]));
 $billed=pt_bill_coverage([$partial,$residual],[$repack,$other]);
 pt_check($billed['saved-broken']['pendingKg']===0.0&&$billed['next-broken']['pendingKg']===500.0,'Posting the residual still reserves the historical share and closes this transfer only');
