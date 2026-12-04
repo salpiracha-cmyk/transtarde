@@ -4,25 +4,33 @@ if(process.env.TT_QA_BROWSER!=='1'){console.log('SKIP production layout browser 
 const {chromium}=require('playwright'),html=fs.readFileSync('milling/Transtrade_Master_Milling_V3_3_2_AUDITED.html','utf8');
 const section=(id,next)=>html.slice(html.indexOf('<section id="'+id+'"'),html.indexOf('<section id="'+next+'"'));
 const native=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\nfunction ',a+9);assert(a>=0,name);return html.slice(a,b);};
+const paltaiSource=html.slice(html.indexOf('let paltaiContext=null'),html.indexOf('function renderBagReceiptHistory('));
 (async()=>{const browser=await chromium.launch({headless:true});try{for(const width of [1440,390]){
  const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.route('https://production.fixture/**',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));await page.goto('https://production.fixture/module.php?id=milling');
  await page.setContent('<style>'+html.match(/<style>([\s\S]*?)<\/style>/)[1]+fs.readFileSync('brand-theme.css','utf8')+fs.readFileSync('milling/production-layout.css','utf8')+'</style><main>'+section('production','newbags').replace('class="panel"','class="panel active"')+section('newbags','oldbags')+'</main>');
  await page.evaluate(()=>{
   window.currentMill={id:1,name:'Fixture Mill',entity:'TTI'};window.stockEntityForView=()=> 'TTI';window.today=()=> '2026-11-04';window.TT_MODULE_ACCESS={userId:7,csrf:'fixture',masters:{mills:[{id:'M1',values:['Fixture Mill']}]}};
+  window.operationalStockScope=()=>({entity:'TTI',millName:'Fixture Mill'});
   window.STORE_PRODINST='tt30prodinst';window.STORE_BRANDMETA='tt35brandmeta';window.defaultProductionInstructions=()=>[];window.get=()=>[];window.escHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   window.productionRows=[{id:1,product:'Ready Rice',bags:0,bagWeight:50},{id:2,product:'B2 — LOCAL',bags:0,bagWeight:50},{id:3,product:'B3',bags:0,bagWeight:50}];window.productionGroupDelete={ready:false,b2:false};window.TT_PRODUCTION_BAGS={outputs(){}};window.openPanel=()=>{};window.showNonBlockingMessage=()=>{};window.writes=[];window.editingProdId=null;window.fixtureChoices=[{brand:'MARK A',packingKg:50,lotId:'WRONG-PACK',exporterDealId:'F1',available:10}];window.registered=false;window.alert=message=>{throw Error(message)};document.getElementById('prodDate').value='2026-11-04';
   window.computedStockRows=()=>[{name:'Ready Rice — SOURCE',kg:1000}];window.millProductIdentity=()=>({displayName:'IRRI-6 White Ready Rice'});
   window.fixtureOrder={orderId:'FELLOW|F1',sourceKind:'FELLOW',sourceId:'F1',entity:'TTI',party:'Fixture fellow exporter',brand:'MARK A',quantityMT:75,product:'White rice 5% broken',packing:'40 kg PP bags',contractRef:'',ready:true,version:1};
-  window.fetch=async(url,options={})=>{if(options.method==='POST'){writes.push(JSON.parse(options.body));registered=true;return {ok:true,json:async()=>({ok:true,brand:{orderId:'PB-1',brand:'New marking'}})};}return {ok:true,json:async()=>({ok:true,deals:[{id:'F1',party:fixtureOrder.party,brand:'MARK A',reference:'EXP-internal-fixture-id',product:fixtureOrder.product,quantityMT:75,commodity:'RICE',packing:fixtureOrder.packing}],productionOrders:[fixtureOrder,...(registered?[{...fixtureOrder,orderId:'PB-1',parentOrderId:fixtureOrder.orderId,brand:'New marking'}]:[])],choices:fixtureChoices,diagnostics:[]})};};
+  window.fetch=async(url,options={})=>{
+   if(url.startsWith('/api/paltai_context.php?'))return {ok:true,json:async()=>({ok:true,sources:[{name:'Ready Rice — SOURCE',kg:1000}],destinations:['Ready Rice — NEW'],contractors:{C1:'Fixture Contractor'},history:[]})};
+   if(options.method==='POST'){writes.push(JSON.parse(options.body));registered=true;return {ok:true,json:async()=>({ok:true,brand:{orderId:'PB-1',brand:'New marking'}})};}
+   return {ok:true,json:async()=>({ok:true,deals:[{id:'F1',party:fixtureOrder.party,brand:'MARK A',reference:'EXP-internal-fixture-id',product:fixtureOrder.product,quantityMT:75,commodity:'RICE',packing:fixtureOrder.packing}],productionOrders:[fixtureOrder,...(registered?[{...fixtureOrder,orderId:'PB-1',parentOrderId:fixtureOrder.orderId,brand:'New marking'}]:[])],choices:fixtureChoices,diagnostics:[]})};
+  };
  });
- await page.addScriptTag({content:['brandBrokenSpec','refreshBrandDropdown','addBrandRow','deleteProductionBrand','renderProductionTable','productionTiming','restoreProductionTiming','calcProduction','updateProd','setProductionUnit','productionWeightKey','productionWeightDefault','updateProductionKg','togglePaltai','paltaiDestinationNames','refreshStandalonePaltai'].map(native).join('\n')});
+ await page.addScriptTag({content:['brandBrokenSpec','refreshBrandDropdown','addBrandRow','deleteProductionBrand','renderProductionTable','productionTiming','restoreProductionTiming','calcProduction','updateProd','setProductionUnit','productionWeightKey','productionWeightDefault','updateProductionKg'].map(native).join('\n')+'\n'+paltaiSource});
  await page.addScriptTag({content:fs.readFileSync('milling/production-recovery-entry.js','utf8')});await page.evaluate(()=>{TT_PRODUCTION_RECOVERY.reset();renderProductionTable();});await page.addScriptTag({content:fs.readFileSync('milling/other-exporter-bags.js','utf8')});await page.addScriptTag({content:fs.readFileSync('brand-theme.js','utf8')});await page.evaluate(()=>TT_BAG_CHOICES.load());
  assert.equal(await page.getByText(/Arrival bags · default/i).count(),0);
  assert.equal(await page.locator('#productionActualInput').isVisible(),false,'New shift exposed raw-input form');assert.equal(await page.locator('#prodTable tr').first().getByRole('combobox',{name:'Ready Rice brand / SODA'}).count(),1,'First production row is not Ready Rice');
  const paltai=page.getByRole('button',{name:'Paltai',exact:true});
  assert(await paltai.evaluate(el=>{const button=el.getBoundingClientRect(),toolbar=el.parentElement.getBoundingClientRect();return el.querySelector('svg')&&button.width>=44&&Math.abs(button.right-toolbar.right)<2;}));
- await paltai.click();assert(await page.locator('#paltaiPanel').isVisible());assert.equal(await paltai.getAttribute('aria-expanded'),'true');assert(await page.locator('#paltaiFrom').evaluate(el=>document.activeElement===el));
+ await paltai.click();assert(await page.locator('#paltaiPanel').isVisible());assert.equal(await paltai.getAttribute('aria-expanded'),'true');
+ assert(await page.locator('#paltaiDate').evaluate(el=>el.closest('.tt-date-control').contains(document.activeElement)));
+ await page.locator('#paltaiDate').fill('2026-10-26');
  await page.locator('#paltaiFrom').selectOption('Ready Rice — SOURCE');await paltai.click();assert(!(await page.locator('#paltaiPanel').isVisible()));
  await paltai.click();assert.equal(await page.locator('#paltaiFrom').inputValue(),'Ready Rice — SOURCE');await paltai.click();
  await page.getByRole('combobox',{name:'Ready Rice brand / SODA'}).selectOption('FELLOW|F1');assert.deepEqual(await page.evaluate(()=>[productionRows[0].bagWeight,productionRows[0].bagSourceLotId??null]),[40,null]);await page.locator('.tt-number-display[aria-label="Ready Rice — MARK A quantity"]').fill('60');

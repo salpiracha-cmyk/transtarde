@@ -1051,7 +1051,7 @@ try {
         if(!$printOnly)pr_validate_amendments($oldPayload,$value);
     }
     if($key==='tt35localsales')$localSalesLock=lsc_lock_source_amendment($oldPayload,$value);
-    if(!$printOnly)$value=tt_inv_prepare_write($beforeValues,$key,$value,$user,$nowIso);
+    if(!$printOnly)$value=tt_inv_prepare_write($key==='tt38labourbills'?array_replace($scopeValues,$beforeValues):$beforeValues,$key,$value,$user,$nowIso);
     $nextValues=$beforeValues;$nextValues[$key]=$value;
     if($arrivalBefore!==null&&!$printOnly)$nextValues=operations_pohanch_arrival_effect($user,$beforeValues,$nextValues,$arrivalBefore);
     $nextValues=operations_duplicate_effects($beforeValues,$nextValues,$user,$key);

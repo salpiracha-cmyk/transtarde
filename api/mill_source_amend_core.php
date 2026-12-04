@@ -114,6 +114,8 @@ function msa_amend(array $values,array $masters,array $books,array $user,array $
     if($kind==='PROCESSING')$after['amount']=ml_money($after['amount']??null);
     if($kind==='ELECTRICITY'){$after['units']=ml_quantity($after['units']??0,true);$after['amount']=ml_money($after['amount']??null);}
     if($kind==='LABOUR'){
+        require_once __DIR__.'/paltai_core.php';
+        pt_guard_bill_links($before,$after);
         $after['party']=$after['contractor'];$total=0.0;
         $rice=strcasecmp((string)($after['commodity']??''),'Rice')===0;
         foreach((array)($after['lines']??[]) as $line){$basis=(string)($line['basis']??'');$total+=ml_quantity($line['qty']??null)/(str_contains($basis,'100 kg')?100:(str_contains($basis,'50 kg')?50:1))*ml_quantity($line['rate']??null,$rice);}

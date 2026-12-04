@@ -1,7 +1,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync('milling/Transtrade_Master_Milling_V3_3_2_AUDITED.html','utf8'),data=new Map(),alerts=[];let rendered=0,writes=0;
-const ctx={millSourceAmendButton:()=>'',canPrintMillBill:()=>false,STORE_LABOURRATES:'rates',STORE_SLIPS:'slips',STORE_PROD:'prod',STORE_SHIP:'ship',STORE_LABOURFEED:'feed',STORE_LABOURBILLS:'bills',STORE_KEBILLS:'ke',STORE_EXPENSES:'expenses',currentMill:{id:1,name:'TTI Rice Mills',entity:'TTI'},labFrom:{value:'2026-09-01'},labTill:{value:'2026-09-30'},labCommodity:{value:'Rice'},get:(k,d)=>data.get(k)||d,set:()=>writes++,millLocationIdentity:v=>String(v).toLowerCase().replace(/[^a-z0-9]/g,''),stockEntityForView:()=> 'TTI',defaultShipments:()=>[],renderLabourDraft:()=>rendered++,alert:m=>alerts.push(m),today:()=> '2026-10-17',Date,console,window:{},document:{getElementById:id=>id==='labContractor'?{value:'Azad Labour Contractor'}:null}};vm.createContext(ctx);
-for(const name of ['dateInRange','stockScopeMatches','defaultLabourRates','labourRateState','labourCommodityMatches','labourBillMessage','generateLabourDraft','nextOperationalDay','previousLabourTill','operationalAccountsStatus','allProcessingBills','renderProcessingExpenses']){const start=source.indexOf('function '+name+'('),end=source.indexOf('\n',start);vm.runInContext(source.slice(start,end),ctx);}
+const ctx={millSourceAmendButton:()=>'',canPrintMillBill:()=>false,STORE_LABOURRATES:'rates',STORE_SLIPS:'slips',STORE_PROD:'prod',STORE_SHIP:'ship',STORE_LABOURFEED:'feed',STORE_LABOURBILLS:'bills',STORE_KEBILLS:'ke',STORE_EXPENSES:'expenses',currentMill:{id:1,name:'TTI Rice Mills',entity:'TTI'},labFrom:{value:'2026-09-01'},labTill:{value:'2026-09-30'},labCommodity:{value:'Rice'},labContractor:{value:'Azad Labour Contractor'},get:(k,d)=>data.get(k)||d,set:()=>writes++,millLocationIdentity:v=>String(v).toLowerCase().replace(/[^a-z0-9]/g,''),stockEntityForView:()=> 'TTI',defaultShipments:()=>[],renderLabourDraft:()=>rendered++,alert:m=>alerts.push(m),today:()=> '2026-10-17',Date,console,window:{},document:{getElementById:id=>id==='labContractor'?ctx.labContractor:null}};vm.createContext(ctx);
+for(const name of ['dateInRange','stockScopeMatches','defaultLabourRates','labourRateState','labourCommodityMatches','labourBillMessage','nextOperationalDay','previousLabourTill','operationalAccountsStatus','allProcessingBills','renderProcessingExpenses']){const start=source.indexOf('function '+name+'('),end=source.indexOf('\n',start);vm.runInContext(source.slice(start,end),ctx);}
+vm.runInContext(source.slice(source.indexOf('function pendingPaltaiLabour('),source.indexOf('function addLabourManualLine(')),ctx);
 vm.runInContext(source.slice(source.indexOf('const labourText='),source.indexOf('function labourAmount(')),ctx);
 vm.runInContext(source.slice(source.indexOf('function labourPeriodMinimum('),source.indexOf('function nextLabourTill(')),ctx);
 const own={entity:'TTI',millId:1,millName:'TTI Rice Mills'},otherMill={entity:'TTI',millId:2,millName:'Other mill'},otherCompany={entity:'BRM',millId:1,millName:'TTI Rice Mills'};
@@ -33,12 +34,18 @@ ctx.generateLabourDraft();
 assert.match(alerts.at(-1),/start on or after 25-11-2026/);
 ctx.labFrom.value='2026-11-25';
 data.set('slips',[{...own,arrivalDate:'2026-11-28',payableWeight:500}]);
-data.set('feed',[{...own,date:'2026-11-28',particular:'50 kg',quantity:3}]);
+data.set('feed',[
+ {...own,date:'2026-11-28',particular:'50 kg',quantity:3},
+ {...own,id:'PALTAI|P1',paltaiSourceId:'P1',date:'2026-10-28',particular:'Paltai 50kg',brand:'New brand',quantity:10,bagSize:50,labourContractor:azad.contractor},
+ {...own,id:'PALTAI|P2',paltaiSourceId:'P2',date:'2026-11-20',particular:'Paltai 50kg',brand:'MEGA',quantity:10,bagSize:50,labourContractor:azad.contractor,coveredBillId:String(azad.id)}
+]);
 data.set('ship',[{...own,containers:[{date:'2026-11-28',weight:28000}]}]);
 ctx.labourDraftLines=[];ctx.generateLabourDraft();
 const price=key=>ctx.labourDraftLines.find(line=>line.key===key).rate;
 assert.equal(price('milling'),54);
 assert.equal(price('paltai50'),20);
+assert.equal(price('PALTAI|P1'),20,'Uncovered late Paltai carries the confirmed same-size rate into the next bill');
+assert.equal(ctx.labourDraftLines.some(line=>line.paltaiSourceId==='P2'),false,'Work already covered by an earlier bill stays out of the draft');
 assert.equal(price('paper'),null,'An example master rate is never charged when there is no agreement');
 assert.match(alerts.at(-1),/blank work lines/);
 assert.equal(ctx.rateByKey('reprocess').rate,45);
