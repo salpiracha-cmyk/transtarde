@@ -261,6 +261,17 @@ require $argv[1];
     journal=json.loads(books.read_text())['journals'][result['settlement']['journalId']]
     assert {l.get('counterparty') for l in journal['lines'] if l['account']=='2110'}=={'Supplier A'}
     assert 'Gross dues PKR 300.00' in journal['narration'] and 'net paid PKR 300.00' in journal['narration']
+    # Ending a partially posted plan is independent of the remaining open bills.
+    before_close=json.loads(books.read_text())
+    dues=read()['tableRows']
+    end={'action':'close','closeUnpaid':True,'planId':plan['id'],'version':result['plan']['version'],'requestKey':'optional-close-replay-0001'}
+    call({**end,'version':end['version']-1,'requestKey':'optional-close-stale-00001'},409)
+    closed=call(end)['result']['plan']
+    assert closed['status']=='Closed' and call(end)['result']['plan']==closed
+    after_close=json.loads(books.read_text())
+    for key in ['journals','supplierSettlements','commodityBills']:
+        assert before_close[key]==after_close[key]
+    assert read()['plans']==[] and read()['tableRows']==dues
     # WHT already recorded with a bill is visible, not deducted twice.
     taxed=json.loads(json.dumps(base_store));taxed['commodityBills']={'T':bill('T','Broker T','',100,'2026-09-05','TAX-TRUCK',85)}
     taxed['commodityBills']['T'].update(brokerageGross=100,brokerageWithholding=15,brokerageWhtPercent=15)
