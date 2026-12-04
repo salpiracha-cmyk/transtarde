@@ -227,7 +227,8 @@ def run():
             link_dialog=mill.get_by_role('dialog',name='Link posted labour bill')
             link_dialog.get_by_role('option',name=re.compile('LB-PRIOR')).wait_for(state='attached')
             link_dialog.get_by_label('Posted bill line').select_option('0')
-            assert link_dialog.get_by_label('Weight covered (kg)').input_value()=='500'
+            assert link_dialog.locator('#paltaiBillLinkKg').input_value()=='500'
+            assert link_dialog.get_by_role('textbox',name='Weight covered (kg)').input_value()=='500'
             link_dialog.get_by_label('Reason for the link').fill('Verified on the earlier posted contractor bill.')
             with mill.expect_request(lambda request:request.method=='POST' and request.url.endswith('/api/paltai_context.php')) as link_write:
                 link_dialog.get_by_role('button',name='Link bill',exact=True).click()
