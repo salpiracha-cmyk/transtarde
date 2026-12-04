@@ -53,6 +53,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
   await page.locator('[data-popup-group="Supplier B"] [data-close-party]').click();await page.locator('[data-open-party="Broker A"]').click();
   await page.locator('[data-popup-group="Broker A"] [data-close-party]').click();await page.locator('[data-open-party="Supplier B"]').click();
   assert.equal(await card.locator('[data-source-reference]').inputValue(),'KEEP-THIS','Switching popups preserves draft');
+  const writesBeforeReview=await page.evaluate(()=>commits.length);
+  await page.evaluate(()=>window.TT_PAYMENT_PLANS.open('PARTY'));
+  assert.equal(await page.locator('[data-print-daily]').isVisible(),true,'Opening planning shows fresh dues even with a partially posted plan');
+  await page.click('[data-print-daily]');
+  const dailyPrint=await page.evaluate(()=>printed.at(-1));
+  assert.match(dailyPrint,/Daily total PKR/);
+  assert.match(dailyPrint,/TRUCK-B/);
+  assert.match(dailyPrint,/Total PKR 120.00/);
+  assert.equal(await page.evaluate(()=>commits.length),writesBeforeReview);
+  assert.equal(await page.locator('#ttPlanBody [data-end-plan]').count(),1);
   await page.screenshot({path:'/tmp/payment-planning-popup.png',fullPage:true});
   assert.deepEqual(errors,[]);console.log('PASS daily total, expected funds, date-first parties, flat trucks, Post IDs, expandable selection, bank/cash/third-party, review and retained drafts');
   await require('./payment_source_dates_browser_test.js')();
