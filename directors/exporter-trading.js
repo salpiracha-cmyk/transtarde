@@ -87,13 +87,30 @@ function dealForm(d=null){
   };
  }
  const initialRole=d?.direction||'PURCHASE';if(form.elements.arrangement.value!=='EX_MILL')form.elements.direction.value=initialRole;
- form.addEventListener('change',e=>{if(!d&&e.target.name==='arrangement'&&form.elements.arrangement.value!=='EX_MILL')form.elements.direction.value='PURCHASE';if(!d&&e.target.name==='arrangement'&&form.elements.price.value===''){const local=form.elements.arrangement.value==='EX_MILL';form.elements.currency.value=local?'PKR':'USD';form.elements.priceUnit.value=local?'KG':'MT';}});
+ const pricingDrafts=new Map();let currentArrangement=form.elements.arrangement.value;
+ form.elements.arrangement.addEventListener('change',()=>{
+  if(d)return;
+  const f=form.elements,next=f.arrangement.value;
+  if(next===currentArrangement)return;
+  const local=next==='EX_MILL',partner=next==='PARTNERSHIP'||next==='PARTNERSHIP_MARGIN';
+  const names=['price','priceUnit','currency','direction','incoterm'];
+  pricingDrafts.set(currentArrangement,Object.fromEntries(names.map(name=>[name,f[name].value])));
+  const values=pricingDrafts.get(next)||{price:'',priceUnit:local?'KG':'MT',currency:local?'PKR':'USD',direction:local?'SALE':'PURCHASE',incoterm:local?'EX_MILL':partner?'CNF':'FOB'};
+  for(const name of names)f[name].value=values[name];
+  currentArrangement=next;
+ });
  function toggle(){bagTermsSync(form);const f=form.elements,local=f.arrangement.value==='EX_MILL',privatePartner=f.arrangement.value==='PARTNERSHIP_MARGIN',partner=privatePartner||f.arrangement.value==='PARTNERSHIP',margin=privatePartner||f.arrangement.value==='MARGIN';
   if(local){f.direction.value='SALE';f.currency.value='PKR';f.incoterm.value='EX_MILL';}else{if(f.incoterm.value==='EX_MILL')f.incoterm.value=partner?'CNF':'FOB';if(margin)f.direction.value='PURCHASE';if(privatePartner)f.currency.value='USD';}
-  f.direction.disabled=local||margin;f.direction.closest('label').hidden=local||margin;f.currency.disabled=local||privatePartner;f.currency.closest('label').hidden=local||privatePartner;for(const key of ['privateMarginUSDPerMT','lossAllocation']){f[key].disabled=!privatePartner;f[key].closest('label').hidden=!privatePartner;}f.privateMarginUSDPerMT.required=privatePartner;f.incoterm.disabled=local;f.incoterm.closest('label').hidden=local;const rateLabel=local?'Sale rate · bags included':privatePartner?'Fellow exporter sharing basis':partner?'Buyer sale rate':margin?'Agreed payable rate':'Agreed rate',priceLabel=f.price.closest('label');priceLabel.firstChild.textContent=rateLabel;priceLabel.querySelectorAll('input').forEach(input=>input.setAttribute('aria-label',rateLabel));
+  f.direction.disabled=local||margin;f.direction.closest('label').hidden=local||margin;f.currency.disabled=local||privatePartner;f.currency.closest('label').hidden=local||privatePartner;for(const key of ['privateMarginUSDPerMT','lossAllocation']){f[key].disabled=!privatePartner;f[key].closest('label').hidden=!privatePartner;}f.privateMarginUSDPerMT.required=privatePartner;f.incoterm.disabled=local;f.incoterm.closest('label').hidden=local;
+  const exMillTerm=f.incoterm.querySelector('[value="EX_MILL"]');exMillTerm.disabled=!local;exMillTerm.hidden=!local;
+  const priceCaption=local?'Sale price (PKR, bags included)':privatePartner?'Fellow exporter price (USD)':partner?'Buyer sale price':margin?'Fellow exporter price':'Agreed price';
+  const priceLabel=f.price.closest('label');priceLabel.firstChild.textContent=priceCaption;priceLabel.querySelectorAll('input').forEach(input=>input.setAttribute('aria-label',priceCaption));
   const purchase=f.direction.value==='PURCHASE';
+  const hasFreight=!local&&['CNF','CIF'].includes(f.incoterm.value),hasInsurance=f.incoterm.value==='CIF';
+  const unit=f.priceUnit.value==='KG'?1000:1,price=Number(f.price.value)*unit;
+  const freight=hasFreight?Number(f.freightEstimateUSDPerMT.value||0):0,insurance=hasInsurance?Number(f.insuranceEstimateUSDPerMT.value||0):0;
   for(const k of ['bagRatePKRPerKg','recoveryPct'])f[k].closest('label').hidden=!local;
-  f.goodsEstimatePKRPerMT.closest('label').hidden=!partner;const goods=Number(f.goodsEstimatePKRPerMT.value||0),estimated=Number(f.price.value||0)*(f.priceUnit.value==='KG'?1000:1)*(f.currency.value==='USD'?Number(f.fx.value||0):1)-(Number(f.fobEstimateUSDPerMT.value||0)+Number(f.freightEstimateUSDPerMT.value||0)+Number(f.insuranceEstimateUSDPerMT.value||0))*Number(f.fx.value||0),sharing=partner&&goods>0&&estimated>goods+.005;for(const k of ['partnerSharePct','ourSharePct'])f[k].closest('label').hidden=!(privatePartner||sharing);f.partnerSharePct.required=!privatePartner&&sharing;const ourShare=f.partnerSharePct.value===''?null:Number((100-Number(f.partnerSharePct.value)).toFixed(4));f.ourSharePct.value=ourShare??'';f.ourSharePct.closest('label').hidden=true;const profitShare=form.querySelector('[data-other-profit-share]');profitShare.hidden=!(privatePartner||sharing)||ourShare===null;profitShare.textContent=ourShare===null?'':'Our profit share: '+ourShare+'%.';
+  f.goodsEstimatePKRPerMT.closest('label').hidden=!partner;const goods=Number(f.goodsEstimatePKRPerMT.value||0),fx=Number(f.fx.value||0),estimated=price*(f.currency.value==='USD'?fx:1)-(Number(f.fobEstimateUSDPerMT.value||0)+freight+insurance)*fx,sharing=partner&&goods>0&&estimated>goods+.005;for(const k of ['partnerSharePct','ourSharePct'])f[k].closest('label').hidden=!(privatePartner||sharing);f.partnerSharePct.required=!privatePartner&&sharing;const ourShare=f.partnerSharePct.value===''?null:Number((100-Number(f.partnerSharePct.value)).toFixed(4));f.ourSharePct.value=ourShare??'';f.ourSharePct.closest('label').hidden=true;const profitShare=form.querySelector('[data-other-profit-share]');profitShare.hidden=!(privatePartner||sharing)||ourShare===null;profitShare.textContent=ourShare===null?'':'Our profit share: '+ourShare+'%.';
   f.contractRef.closest('label').hidden=!(purchase||partner||margin);f.contractRef.disabled=f.contractRef.closest('label').hidden;f.contractRef.required=partner||margin;f.millSaleRef.closest('label').hidden=purchase&&!d?.millSaleRef;
   const outside=purchase&&!!f.contractRef.value;
   f.outsideMillId.closest('label').hidden=!outside;f.outsideMillId.disabled=!outside;f.outsideMillId.required=outside&&!d;
@@ -104,11 +121,12 @@ function dealForm(d=null){
   if(outside&&!manualMill)millField.value=data.outsideMillDefaults?.[millParty]||'';
   if(millAdd)millAdd.hidden=!outside;
   f.port.closest('label').hidden=local;f.coverageMT.closest('label').hidden=true;f.coverageMT.value=purchase&&f.contractRef.value?f.quantityMT.value||0:0;
-  f.freightEstimateUSDPerMT.closest('label').hidden=local||f.incoterm.value==='FOB';f.insuranceEstimateUSDPerMT.closest('label').hidden=f.incoterm.value!=='CIF';
+  f.freightEstimateUSDPerMT.closest('label').hidden=!hasFreight;f.freightEstimateUSDPerMT.required=hasFreight;
+  f.insuranceEstimateUSDPerMT.closest('label').hidden=!hasInsurance;f.insuranceEstimateUSDPerMT.required=hasInsurance;
   for(const k of ['fx','bankEstimatePct','fobEstimateUSDPerMT'])f[k].closest('label').hidden=local;
   f.fx.required=!local;f.bankEstimatePct.closest('label').hidden=local||(!partner&&f.arrangement.value!=='SETTLEMENT');
-  const unit=f.priceUnit.value==='KG'?1000:1,rate=Number(f.price.value)*unit,freight=Number(f.freightEstimateUSDPerMT.value||0),insurance=f.incoterm.value==='CIF'?Number(f.insuranceEstimateUSDPerMT.value||0):0;
-  $('dtIndicativeFOB').hidden=local||f.incoterm.value==='FOB';$('dtIndicativeFOB').textContent=f.currency.value==='USD'?'Indicative FOB: USD '+money(rate-freight-insurance)+'/MT = '+money(rate)+' '+f.incoterm.value+' − '+money(freight)+' freight'+(insurance?' − '+money(insurance)+' insurance':'')+'.':'Enter a USD rate for the USD FOB comparison.';
+  $('dtIndicativeFOB').hidden=!hasFreight||f.currency.value!=='USD'||price<=0;
+  $('dtIndicativeFOB').textContent='Indicative FOB: USD '+money(price-freight-insurance)+'/MT = '+money(price)+' '+f.incoterm.value+' − '+money(freight)+' freight'+(hasInsurance?' − '+money(insurance)+' insurance':'')+'.';
   const summary=form.querySelector('[data-product-summary]');
   summary.textContent=[f.product.value,f.brand.value,f.packing.value].filter(Boolean).map(t=>' · '+t).join('');
   if(!local&&!f.fx.value)planning.open=true;
@@ -119,7 +137,7 @@ function dealForm(d=null){
 
  }
  form.elements.contractRef.addEventListener('change',()=>{const c=(data.contracts||[]).find(c=>c.ref===form.elements.contractRef.value);if(!c){details.open=true;return;}for(const key of ['product','packing','brand','port','commodity','fullSpecification'])if(c[key]!==undefined&&form.elements[key])form.elements[key].value=c[key];if(!form.elements.quantityMT.value&&c.quantityMT>0)form.elements.quantityMT.value=c.quantityMT;details.open=!form.elements.product.value;dirty=true;toggle();});
- form.querySelector('[data-bag-arrangement-add]')?.addEventListener('click',()=>bagArrangementEditor(form));form.querySelector('[data-bag-arrangement-edit]')?.addEventListener('click',()=>bagArrangementEditor(form,true));form.oninput=toggle;form.onchange=toggle;toggle();form.onsubmit=e=>{e.preventDefault();const b=fields(form);if(d){for(const key of ['bankEstimatePct','fobEstimateUSDPerMT'])if(!(key in b)&&d[key]!=null)b[key]=d[key];}b.bagTerms=bagTermsRead(form);for(const key of Object.keys(b))if(key.startsWith('bag')&&key!=='bagTerms'&&key!=='bagRatePKRPerKg')delete b[key];b.direction=form.elements.direction.value;b.currency=form.elements.currency.value;b.incoterm=form.elements.incoterm.value;b.price=Number(b.price)*(b.priceUnit==='KG'?1000:1);if(b.arrangement==='EX_MILL'){b.fx=1;b.bankEstimatePct=0;b.fobEstimateUSDPerMT=0;b.freightEstimateUSDPerMT=0;b.insuranceEstimateUSDPerMT=0;b.contractRef='';b.coverageMT=0;}save({action:d?'amend_deal':'save_deal',...b,...(d?{id:d.id,version:d.version}:{})},'deal',status);};form.addEventListener('invalid',e=>{const first=[...form.elements].find(input=>input.willValidate&&!input.validity.valid);if(e.target!==first)return;e.target.closest('details')?.setAttribute('open','');const label=e.target.closest('label')?.firstChild.textContent.trim();status([label,e.target.validationMessage].filter(Boolean).join(' · '),true);},true);$('dtCancel').onclick=()=>{dialog.close();dialog.remove();dirty=false;};dialog.addEventListener('cancel',e=>{if(dirty&&!confirm('Discard this unsaved SODA?'))e.preventDefault();else{dirty=false;dialog.remove();}});dialog.showModal();void refreshPartyChoices();window.TT_FORM_VIEWPORT?.open(dialog);
+ form.querySelector('[data-bag-arrangement-add]')?.addEventListener('click',()=>bagArrangementEditor(form));form.querySelector('[data-bag-arrangement-edit]')?.addEventListener('click',()=>bagArrangementEditor(form,true));form.oninput=e=>{dirty=true;if(e.target!==form.elements.arrangement)toggle();};form.onchange=()=>{dirty=true;toggle();};toggle();form.onsubmit=e=>{e.preventDefault();const b=fields(form);if(d){for(const key of ['bankEstimatePct','fobEstimateUSDPerMT'])if(!(key in b)&&d[key]!=null)b[key]=d[key];}b.bagTerms=bagTermsRead(form);for(const key of Object.keys(b))if(key.startsWith('bag')&&key!=='bagTerms'&&key!=='bagRatePKRPerKg')delete b[key];b.direction=form.elements.direction.value;b.currency=form.elements.currency.value;b.incoterm=form.elements.incoterm.value;b.price=Number(b.price)*(b.priceUnit==='KG'?1000:1);if(b.arrangement==='EX_MILL'){b.fx=1;b.bankEstimatePct=0;b.fobEstimateUSDPerMT=0;b.freightEstimateUSDPerMT=0;b.insuranceEstimateUSDPerMT=0;b.contractRef='';b.coverageMT=0;}save({action:d?'amend_deal':'save_deal',...b,...(d?{id:d.id,version:d.version}:{})},'deal',status);};form.addEventListener('invalid',e=>{const first=[...form.elements].find(input=>input.willValidate&&!input.validity.valid);if(e.target!==first)return;e.target.closest('details')?.setAttribute('open','');const label=e.target.closest('label')?.firstChild.textContent.trim();status([label,e.target.validationMessage].filter(Boolean).join(' · '),true);},true);$('dtCancel').onclick=()=>{dialog.close();dialog.remove();dirty=false;};dialog.addEventListener('cancel',e=>{if(dirty&&!confirm('Discard this unsaved SODA?'))e.preventDefault();else{dirty=false;dialog.remove();}});dialog.showModal();void refreshPartyChoices();window.TT_FORM_VIEWPORT?.open(dialog);
 }
 function printPrivatePartnershipStatement(d){
  const rows=d.working.rows;
@@ -128,7 +146,7 @@ function printPrivatePartnershipStatement(d){
  }
  const sheet=document.createElement('section');sheet.id='dtPartnerStatement';
  sheet.innerHTML='<h1>TRANSTRADE INTERNATIONAL</h1><h2>Fellow exporter settlement</h2><p>'+esc(d.party)+' · '+esc(d.reference||d.id)+' · USD '+money(d.price)+'/MT '+esc(d.incoterm)+' · '+esc(d.port)+'</p>'+
- table(['Invoice reference','MT','Sharing basis PKR','Rice cost PKR','Transtrade charges PKR','Supplier charges PKR','Agreed adjustments PKR','Supplier profit / loss share PKR','Settlement PKR'],
+ table(['Invoice reference','MT','Fellow exporter value (PKR)','Rice cost PKR','Transtrade charges PKR','Supplier charges PKR','Agreed adjustments PKR','Supplier profit / loss share PKR','Settlement PKR'],
  rows.map(r=>'<tr>'+[r.invoice,r.quantityMT,r.grossPKR,r.supplierGoodsCostPKR,r.expensesPKR,r.partnerExpensesPKR,r.adjustmentsPKR,r.partnerProfitPKR,r.settlementPKR].map((value,index)=>'<td>'+esc(index===0?value:money(value))+'</td>').join('')+'</tr>'))+
  '<p><strong>Total settlement PKR '+money(d.working.settlementPKR)+'</strong></p>';
  $('dtWorkspace').append(sheet);
