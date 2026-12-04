@@ -213,6 +213,16 @@ body,body label,body input,body textarea,body select,body button,body td,body th
  <p id="paltaiStatus" role="status"></p>
  <div class="actions"><button id="paltaiSave" class="ok" type="button" onclick="confirmStandalonePaltai()">Save Paltai</button></div>
  <div id="paltaiHistory"></div>
+ <dialog id="paltaiBillLinkDialog" class="card" aria-labelledby="paltaiBillLinkTitle">
+  <form id="paltaiBillLinkForm">
+   <h3 id="paltaiBillLinkTitle">Link posted labour bill</h3>
+   <p id="paltaiBillLinkStatus" role="status"></p>
+   <label>Posted bill line<select id="paltaiBillLinkLine" required></select></label>
+   <label>Weight covered (kg)<input id="paltaiBillLinkKg" type="number" min="0.001" step="0.001" required></label>
+   <label>Reason for the link<textarea id="paltaiBillLinkReason" minlength="3" maxlength="500" required></textarea></label>
+   <div class="actions"><button id="paltaiBillLinkSave" class="ok" type="submit" disabled>Link bill</button><button id="paltaiBillLinkCancel" type="button">Cancel</button></div>
+  </form>
+ </dialog>
 </div>
 <div id="prodSearchCard" class="card hidden"><h3>Search Production Report</h3><div class="r3"><div><label>Date</label><input type="date" id="prodSearchDate" type="date"></div><div><label>Shift</label><select id="prodSearchShift"><option value="">Any Shift</option><option>Day</option><option>Night</option></select></div><div style="align-self:end"><button class="sec" onclick="searchProductionReports()">Search</button></div></div><div id="prodSearchResults" style="margin-top:10px"></div></div>
 <div class="sub">Enter Ready Rice first, then all by-products. Stock consumption is calculated from the recorded output.</div>
@@ -2312,10 +2322,53 @@ async function refreshStandalonePaltai({preserveStatus=false}={}){
   paltaiRateField.hidden=result.coverage?.pendingKg===0;
   const labourStatus=x=>[x.state,x.reference,x.pendingKg>0?x.pendingKg.toLocaleString()+' kg unbilled':''].filter(Boolean).join(' · ');
   if(!preserveStatus)paltaiStatus.textContent=result.coverage?labourStatus(result.coverage):'';
-  const rows=result.history.map(x=>`<tr><td>${escHtml(x.date)}</td><td>${escHtml(x.from)}</td><td>${escHtml(x.to)}</td><td>${Number(x.weightKg).toLocaleString()}</td><td>${escHtml(labourStatus(x))}</td></tr>`);
+  const rows=result.history.map(x=>`<tr><td>${escHtml(x.date)}</td><td>${escHtml(x.from)}</td><td>${escHtml(x.to)}</td><td>${Number(x.weightKg).toLocaleString()}</td><td>${escHtml(labourStatus(x))}${result.canLinkBill&&x.pendingKg>0?` <button type="button" data-paltai-bill="${escHtml(String(x.id))}">Link posted bill</button>`:''}</td></tr>`);
   paltaiHistory.innerHTML=rows.length?'<h4>Recent Paltai</h4><table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Kg</th><th>Labour</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>':'';
  }catch(error){if(serial===paltaiRead)paltaiStatus.textContent=error.message;}
 }
+let paltaiBillingLink;
+paltaiHistory.addEventListener('click',async event=>{
+ const button=event.target.closest('[data-paltai-bill]');if(!button)return;
+ const transferId=button.dataset.paltaiBill,transfer=paltaiContext?.history.find(row=>String(row.id)===transferId);
+ if(!transfer)return;
+ const {entity,millName}=paltaiContext;
+ const state={entity,millName,transferId,options:[],requestId:'',intent:''};paltaiBillingLink=state;
+ paltaiBillLinkForm.reset();paltaiBillLinkLine.replaceChildren(new Option('Choose a posted bill line',''));
+ paltaiBillLinkSave.disabled=true;paltaiBillLinkStatus.textContent='Looking up posted bills for this transfer…';
+ paltaiBillLinkDialog.showModal();window.TT_FORM_VIEWPORT?.open(paltaiBillLinkDialog);
+ try{
+  const query=new URLSearchParams({view:'bill-links',entity,millName,transferId});
+  const response=await fetch('/api/paltai_context.php?'+query,{credentials:'same-origin',cache:'no-store'}),data=await response.json();
+  if(paltaiBillingLink!==state||!paltaiBillLinkDialog.open)return;
+  if(!response.ok||!data.ok)throw Error(data.error||'Posted labour bills could not be checked.');
+  state.options=data.options;
+  for(const [index,option] of state.options.entries()){
+   paltaiBillLinkLine.add(new Option(`${option.reference} · ${option.label} · through ${option.periodTo} · ${option.availableKg.toLocaleString()} kg available`,String(index)));
+  }
+  paltaiBillLinkStatus.textContent=state.options.length?`${transfer.pendingKg.toLocaleString()} kg unbilled for ${transfer.to}. Choose the posted line that already covers this work.`:'No posted bill line has available weight for this transfer.';
+ }catch(error){if(paltaiBillingLink===state)paltaiBillLinkStatus.textContent=error.message;}
+});
+paltaiBillLinkLine.addEventListener('change',()=>{
+ const option=paltaiBillingLink?.options[paltaiBillLinkLine.value];
+ paltaiBillLinkSave.disabled=!option;paltaiBillLinkKg.value=option?.maxKg??'';paltaiBillLinkKg.max=option?.maxKg??'';
+});
+paltaiBillLinkCancel.addEventListener('click',()=>paltaiBillLinkDialog.close());
+paltaiBillLinkDialog.addEventListener('cancel',event=>{if(paltaiBillLinkCancel.disabled)event.preventDefault();});
+paltaiBillLinkForm.addEventListener('submit',async event=>{
+ event.preventDefault();const state=paltaiBillingLink,option=state?.options[paltaiBillLinkLine.value];if(!option||paltaiBillLinkSave.disabled)return;
+ const {entity,millName,transferId}=state,{billId,lineIndex,lineFingerprint}=option;
+ const body={entity,millName,transferId,billId,lineIndex,lineFingerprint,kg:Number(paltaiBillLinkKg.value),reason:paltaiBillLinkReason.value.trim()};
+ const intent=JSON.stringify(body);if(state.intent!==intent){state.intent=intent;state.requestId=crypto.randomUUID();}
+ paltaiBillLinkSave.disabled=paltaiBillLinkCancel.disabled=paltaiBillLinkLine.disabled=paltaiBillLinkKg.disabled=paltaiBillLinkReason.disabled=true;
+ paltaiBillLinkStatus.textContent='Linking the posted bill…';
+ try{
+  const response=await fetch('/api/paltai_context.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,requestId:state.requestId,csrf:window.TT_MODULE_ACCESS?.csrf})});
+  const data=await response.json();if(!response.ok||!data.ok)throw Error(data.error||'The link could not be confirmed.');
+  paltaiBillLinkDialog.close();await refreshStandalonePaltai();
+  paltaiStatus.textContent=`${data.coverage.reference} linked · ${data.coverage.pendingKg.toLocaleString()} kg unbilled.`;
+ }catch(error){paltaiBillLinkStatus.textContent=error.message;}
+ finally{paltaiBillLinkSave.disabled=paltaiBillLinkCancel.disabled=paltaiBillLinkLine.disabled=paltaiBillLinkKg.disabled=paltaiBillLinkReason.disabled=false;}
+});
 async function confirmStandalonePaltai(){
  const bags=Number(paltaiOutputBags.value),out=Number(paltaiOutputSize.value),src=Number(paltaiSourceSize.value),sweep=Number(paltaiSweepingKg.value),to=paltaiTo.value;
  const source=paltaiContext?.sources.find(row=>(row.key||row.name)===paltaiFrom.value),from=source?.name;

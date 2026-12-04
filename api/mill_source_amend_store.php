@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/paltai_core.php';
 /** Source before Accounts. A busy Accounts lock releases the source immediately. */
 function msa_with_accounts(callable $fn): mixed {
     $path=TT_DATA_DIR.'/accounts.json';
@@ -12,16 +13,29 @@ function msa_write(string $key,array $user,callable $transform): array {
     $env=static fn($n)=>(string)(defined('TT_'.$n)?constant('TT_'.$n):(getenv('TT_'.$n)?:''));$now=gmdate('c');$name=(string)($user['full_name']??$user['username']??'');
     if($env('DB_HOST')!==''&&$env('DB_NAME')!==''&&$env('DB_USER')!==''){
         $db=new PDO('mysql:host='.$env('DB_HOST').';dbname='.$env('DB_NAME').';charset=utf8mb4',$env('DB_USER'),$env('DB_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-        $db->exec('SET SESSION innodb_lock_wait_timeout=10');$db->beginTransaction();
+        $db->exec('SET SESSION innodb_lock_wait_timeout=10');
+        if($key===PT_BILL_LINKS){
+            $lock=$db->prepare('SELECT GET_LOCK(?,10)');$lock->execute(['tt_inventory_'.substr(hash('sha256',$env('DB_NAME')),0,24)]);
+            if((int)$lock->fetchColumn()!==1)throw new DomainException('Stock or labour is being saved. Retry the link.');
+        }
+        $db->beginTransaction();
         try{
-            $read=$db->prepare('SELECT payload,version FROM tt_operation_records WHERE storage_key=? FOR UPDATE');$read->execute([$key]);$existing=$read->fetch();if(!$existing)throw new DomainException('The saved bill collection is missing.');
-            $values=[$key=>(string)$existing['payload']];if($key==='tt38reprocessbills'){$r=$db->prepare('SELECT payload FROM tt_operation_records WHERE storage_key=? LOCK IN SHARE MODE');$r->execute(['tt30slips']);$values['tt30slips']=(string)($r->fetchColumn()?:'[]');}
+            $related=match($key){PT_BILL_LINKS=>['tt38labourbills','tt32stockadj'],'tt38labourbills'=>[PT_BILL_LINKS],'tt38reprocessbills'=>['tt30slips'],default=>[]};
+            $values=[];$readRelated=static function()use($db,$related,&$values):void{
+                $r=$db->prepare('SELECT payload FROM tt_operation_records WHERE storage_key=? LOCK IN SHARE MODE');
+                foreach($related as $source){$r->execute([$source]);$values[$source]=(string)($r->fetchColumn()?:'[]');}
+            };
+            if($key===PT_BILL_LINKS)$readRelated();
+            $read=$db->prepare('SELECT payload,version FROM tt_operation_records WHERE storage_key=? FOR UPDATE');$read->execute([$key]);$existing=$read->fetch();
+            if(!$existing&&$key!==PT_BILL_LINKS)throw new DomainException('The saved bill collection is missing.');
+            $existing=$existing?:['payload'=>'[]','version'=>0];$values[$key]=(string)$existing['payload'];
+            if($related&&$key!==PT_BILL_LINKS)$readRelated();
             $result=msa_with_accounts(static function($books)use($transform,$existing,$values,$key,$db,$user,$now,$name){
                 $out=$transform($values,$books,$now);$version=(int)$existing['version'];
                 if($out['value']!==$existing['payload']){
                     $version++;$stamp=(new DateTimeImmutable($now))->format('Y-m-d H:i:s.u');
-                    $q=$db->prepare('UPDATE tt_operation_records SET payload=?,version=?,updated_at=?,updated_by=?,updated_by_user=?,updated_by_module=? WHERE storage_key=?');
-                    $q->execute([$out['value'],$version,$stamp,$name,(int)$user['id'],'Mill',$key]);
+                    $q=$db->prepare('INSERT INTO tt_operation_records (storage_key,payload,version,updated_at,updated_by,updated_by_user,updated_by_module) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload),version=VALUES(version),updated_at=VALUES(updated_at),updated_by=VALUES(updated_by),updated_by_user=VALUES(updated_by_user),updated_by_module=VALUES(updated_by_module)');
+                    $q->execute([$key,$out['value'],$version,$stamp,$name,(int)$user['id'],'Mill']);
                     $q=$db->prepare('INSERT INTO tt_operation_history (storage_key,version,payload_sha256,updated_at,updated_by,updated_by_user,updated_by_module) VALUES (?,?,?,?,?,?,?)');
                     $q->execute([$key,$version,hash('sha256',$out['value']),$stamp,$name,(int)$user['id'],'Mill']);
                 }

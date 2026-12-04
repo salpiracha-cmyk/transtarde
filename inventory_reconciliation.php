@@ -18,7 +18,7 @@ function tt_inv_cargo_kg(array $r,string $kind): float {
 
 /** Server-owned reconciliation. Operational staff submit facts, never a Ghati balance. */
 const TT_MILL_DELETIONS='tt40milldeletions';
-const TT_INV_PRIVATE_KEYS = ['tt34ghati','tt34nilqueue','tt32processingrecon','tt34stockreviewaudit'];
+const TT_INV_PRIVATE_KEYS = ['tt34ghati','tt34nilqueue','tt32processingrecon','tt34stockreviewaudit',PT_BILL_LINKS];
 const TT_BAG_SERVER_KEYS = ['tt41bagtransfers'];
 const TT_INV_CONFIRMATIONS = 'tt39physicalconfirmations';
 const TT_INV_SOURCE_KEYS = ['tt30prod','tt30ship','tt30slips','tt32stockadj','tt35localsales','tt35exportersale',TT_INV_CONFIRMATIONS];
