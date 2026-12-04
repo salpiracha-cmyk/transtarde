@@ -63,6 +63,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
   assert.match(dailyPrint,/Total PKR 120.00/);
   assert.equal(await page.evaluate(()=>commits.length),writesBeforeReview);
   assert.equal(await page.locator('#ttPlanBody [data-end-plan]').count(),1);
+  await page.evaluate(()=>fixture.unbilled=['2027-01-04','2027-01-05'].map((dueDate,i)=>({dueDate,pohanch:'PH-JAN-'+i,truck:'WAREHOUSE-'+i,soda:'26009',partyLabel:'Seller',weightKg:100,ratePerKg:10,estimate:1000})));
+  await page.evaluate(()=>window.TT_PAYMENT_PLANS.open('PARTY'));
+  await page.fill('[data-clear-through]','2027-01-04');
+  await page.click('[data-show-dues]');
+  assert.match(await page.locator('[data-unbilled]').textContent(),/PH-JAN-0/);
+  assert.doesNotMatch(await page.locator('[data-unbilled]').textContent(),/PH-JAN-1/);
+  await page.click('[data-print-daily]');
+  const cutoffPrint=await page.evaluate(()=>printed.at(-1));
+  assert.match(cutoffPrint,/Total planned PKR 1,120.00/);
+  assert.doesNotMatch(cutoffPrint,/PH-JAN-1/);
   await page.screenshot({path:'/tmp/payment-planning-popup.png',fullPage:true});
   assert.deepEqual(errors,[]);console.log('PASS daily total, expected funds, date-first parties, flat trucks, Post IDs, expandable selection, bank/cash/third-party, review and retained drafts');
   await require('./payment_source_dates_browser_test.js')();
