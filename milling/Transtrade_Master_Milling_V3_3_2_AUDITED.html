@@ -2287,7 +2287,11 @@ function paltaiScope(){return operationalStockScope({entity:prodEntity.value||st
 function togglePaltai(open=paltaiPanel.classList.contains('hidden')){
  const button=document.getElementById('productionPaltai');
  paltaiPanel.classList.toggle('hidden',!open);button.setAttribute('aria-expanded',String(open));
- if(open){paltaiDate.max=today();void refreshStandalonePaltai();window.TT_FORM_VIEWPORT?.open(paltaiPanel);}
+ if(open){
+  paltaiDate.max=today();void refreshStandalonePaltai();window.TT_FORM_VIEWPORT?.open(paltaiPanel);
+  const dateInput=paltaiDate.closest('.tt-date-control')?.querySelector('input[type=text]')||paltaiDate;
+  dateInput.focus({preventScroll:true});
+ }
  else{paltaiRead++;button.focus({preventScroll:true});}
 }
 async function refreshStandalonePaltai({preserveStatus=false}={}){
@@ -2520,8 +2524,9 @@ function labourAmount(line){let basis=line.basis||'',q=+line.qty||0,r=+line.rate
 function labourCommodityMatches(row,selected=labCommodity.value){const normalize=value=>{const text=String(value||'').trim().toUpperCase();return /^(CORN|MAIZE|MAKAI)$/.test(text)?'MAIZE':text};const actual=normalize(row.commodity||row.commodityName||'RICE'),wanted=normalize(selected);return actual===wanted}
 function labourBillMessage(text=''){const box=document.getElementById('labourBillFeedback');if(!box){if(text)alert(text);return;}box.textContent=text;box.classList.toggle('hidden',!text);}
 function pendingPaltaiLabour(till){
- const contractor=labourText(labContractor.value),bills=savedLabourBills();
+ const contractor=labourText(labContractor.value);
  if(!contractor)return [];
+ const bills=savedLabourBills().filter(bill=>!bill.cancelled&&!/^(cancelled|deleted|reversed)$/i.test(bill.status||''));
  return get(STORE_LABOURFEED,[]).filter(row=>row.labourContractor&&row.date&&row.date<=till&&stockScopeMatches(row)&&labourCommodityMatches(row)&&
   labourText(row.labourContractor)===contractor&&!bills.some(bill=>String(bill.id)===row.coveredBillId||bill.lines?.some(line=>String(line.paltaiSourceId)===String(row.paltaiSourceId))));
 }

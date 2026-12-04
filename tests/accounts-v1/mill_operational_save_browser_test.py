@@ -19,11 +19,15 @@ require __DIR__.'/repo/auth_store.php';$password=bin2hex(random_bytes(20));$mast
 $masters['mills']=[['id'=>'mills-1','values'=>['TTI Rice Mills','','Own Mill','','','Active','','TTI']],['id'=>'mills-2','values'=>['QA Receiving Mill','','Own Mill','','','Active','','TTI']]];
 $masters['business_parties']=array_values(array_filter($masters['business_parties']??[],static fn($r)=>strtolower(trim((string)($r['values'][0]??'')))!=='k-electric'));
 $masters['business_parties'][]=['id'=>'QA-EXPORTER','values'=>['Fixture fellow exporter','','Fellow Exporter','','','','','','','','Active']];
+$masters['business_parties'][]=['id'=>'QA-LABOUR','values'=>['Fixture labour contractor','','Labour Contractor','','','','','','','','Active']];
 $masters['business_parties'][]=['id'=>'QA-KE','values'=>['K-Electric','','Service Provider','','','','','','','','Active']];
 $user=['id'=>1000,'username'=>'qaowner','full_name'=>'QA Mill Handoff','role'=>'Super Admin','permissions'=>['Mill'=>'all','Accounts'=>'all','Directors'=>'all','Exports'=>'all'],'active'=>true,'must_change_password'=>false,'password_hash'=>password_hash($password,PASSWORD_DEFAULT),'master_access'=>true];
 $operator=array_replace($user,['id'=>1001,'username'=>'qaoperator','role'=>'Mill Manager','location'=>'TTI Rice Mill','permissions'=>['Mill'=>['arrival'=>['View','Create']]],'master_access'=>false]);
 tt_ensure_data_dir();file_put_contents(TT_STORE_FILE,json_encode(['users'=>[$user,$operator],'masters'=>$masters,'settings'=>['qa_account_seeded'=>true],'master_options'=>tt_default_master_options(),'audit'=>[]]));
 file_put_contents(TT_DATA_DIR.'/operations.json',json_encode(['revision'=>0,'values'=>['tt32stockadj'=>json_encode([['id'=>'fixture-raw-opening','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','date'=>'2026-07-01','openingStock'=>true,'readyRiceKg'=>10000,'brand'=>'IRRI-6 White Raw Rice','stockName'=>'IRRI-6 White Raw Rice'],['id'=>'fixture-opening','baseVariety'=>'IRRI-6','riceType'=>'White','date'=>'2026-07-01','byProducts'=>['Sweeping'=>600,'Powder'=>3592],'entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','openingStock'=>true,'readyRiceKg'=>1000,'brand'=>'IRRI-6 White Rice — SOURCE','stockName'=>'IRRI-6 White Rice — SOURCE'],['id'=>'fixture-exporter-opening','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','openingStock'=>true,'readyRiceKg'=>1000,'brand'=>'QA BRAND','stockName'=>'QA BRAND']]),'tt30mills'=>json_encode([['id'=>1,'name'=>'TTI Rice Mills','entity'=>'TTI','type'=>'Own / Default'],['id'=>2,'name'=>'QA Receiving Mill','entity'=>'TTI','type'=>'Own']]),'tt30bags'=>json_encode([['id'=>100,'entity'=>'TTI','mill'=>'TTI Rice Mills','brand'=>'QA PRODUCTION','size'=>'50 kg','bagType'=>'PP','ordered'=>100,'received'=>100,'poNo'=>'QA-PO','poLineKey'=>'L1']]),'tt33bagreceipts'=>json_encode([['id'=>101,'bagId'=>100,'date'=>'2026-10-01','qty'=>100]])],'meta'=>[]]));
+$opsPath=TT_DATA_DIR.'/operations.json';$ops=json_decode(file_get_contents($opsPath),true);
+$ops['values']['tt30ship']=json_encode([['id'=>'fixture-paltai-destination','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','brand'=>'QA PALTAI','stockSourceName'=>'IRRI-6 White Rice — QA PALTAI','containers'=>[]]]);
+file_put_contents($opsPath,json_encode($ops));
 file_put_contents(TT_DATA_DIR.'/accounts.json',json_encode(['revision'=>0,'journals'=>['FIXTURE-MILL-FUND'=>['id'=>'FIXTURE-MILL-FUND','entity'=>'TTI','date'=>'2026-07-01','status'=>'Posted','sourceType'=>'JV','lines'=>[['account'=>'1120','millLocationId'=>'mills-1','debit'=>1000,'credit'=>0],['account'=>'3400','debit'=>0,'credit'=>1000]]]],'supplierBills'=>new stdClass()]));
 file_put_contents(__DIR__.'/credentials.json',json_encode(['password'=>$password,'dataDir'=>TT_DATA_DIR]));
 '''
@@ -193,17 +197,24 @@ def run():
             mill.evaluate("togglePaltai()")
             assert_phone_fields(mill,['#paltaiOutputBags','#paltaiOutputSize'])
             mill.set_viewport_size({'width':1280,'height':720})
-            mill.locator('#paltaiFrom').select_option('IRRI-6 White Rice — SOURCE');mill.locator('#paltaiOutputBags').fill('10');mill.locator('#paltaiOutputSize').fill('50');mill.locator('#paltaiSourceSize').fill('100');mill.locator('#paltaiSweepingKg').fill('10');mill.locator('#paltaiStandaloneRate').fill('8')
+            mill.locator('#paltaiDate').fill('2026-10-26')
+            mill.locator('#paltaiFrom').select_option('IRRI-6 White Rice — SOURCE')
+            mill.locator('#paltaiTo').select_option('IRRI-6 White Rice — QA PALTAI')
+            mill.locator('#paltaiContractor').select_option('QA-LABOUR')
+            mill.locator('#paltaiStatus').filter(has_text='Pending labour bill').wait_for()
+            mill.locator('#paltaiOutputBags').fill('10');mill.locator('#paltaiOutputSize').fill('50');mill.locator('#paltaiSourceSize').fill('100');mill.locator('#paltaiSweepingKg').fill('10');mill.locator('#paltaiStandaloneRate').fill('8')
             context.unroute('**/api/operations.mysql.php?asset_refs=1',intercept);lost=[True]
             def lose_ack(route):
                 if route.request.method=='POST' and route.request.post_data_json.get('key')=='tt32stockadj' and lost[0]:
                     lost[0]=False;response=route.fetch();assert response.status==200,response.text();route.abort()
                 else:route.continue_()
             context.route('**/api/operations.mysql.php?asset_refs=1',lose_ack)
-            mill.get_by_role('button',name='OK — Confirm Paltai',exact=True).click();mill.locator('[data-mill-action-recovery]').wait_for();assert mill.locator('#paltaiOutputBags').input_value()=='10'
-            mill.get_by_role('button',name='OK — Confirm Paltai',exact=True).click();mill.wait_for_function("document.querySelector('#paltaiPanel').classList.contains('hidden')")
+            mill.get_by_role('button',name='Save Paltai',exact=True).click();mill.locator('[data-mill-action-recovery]').wait_for();assert mill.locator('#paltaiOutputBags').input_value()=='10'
+            mill.get_by_role('button',name='Save Paltai',exact=True).click();mill.locator('#paltaiStatus').filter(has_text='Paltai saved.').wait_for()
             op=context.request.get(base+'/api/operations.mysql.php').json();transfers=[r for r in json.loads(op['values']['tt32stockadj']) if r.get('paltaiVersion')];labour=[r for r in json.loads(op['values']['tt32labourfeed']) if r.get('paltaiSourceId')];assert len(transfers)==len(labour)==1 and transfers[0]['sourceDeductionKg']==510 and labour[0]['quantity']==10
+            assert transfers[0]['date']==labour[0]['date']=='2026-10-26'
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();stock=mill.evaluate("computedStockRows()");assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — SOURCE')==490
+            assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — QA PALTAI')==500
             # Return existing sweeping to raw rice: one physical movement, no labour, safe lost-ack retry.
             raw_before=next(r['kg'] for r in stock if r['name']=='IRRI-6 White Raw Rice')
             mill.evaluate("openPanel('production')");mill.get_by_role('button',name='Return to production',exact=True).click()
