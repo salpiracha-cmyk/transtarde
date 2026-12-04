@@ -212,6 +212,8 @@ def run():
             mill.get_by_role('button',name='Save Paltai',exact=True).click();mill.locator('[data-mill-action-recovery]').wait_for();assert mill.locator('#paltaiOutputBags').input_value()=='10'
             mill.get_by_role('button',name='Save Paltai',exact=True).click();mill.locator('#paltaiStatus').filter(has_text='Paltai saved.').wait_for()
             op=context.request.get(base+'/api/operations.mysql.php').json();transfers=[r for r in json.loads(op['values']['tt32stockadj']) if r.get('paltaiVersion')];labour=[r for r in json.loads(op['values']['tt32labourfeed']) if r.get('paltaiSourceId')];assert len(transfers)==len(labour)==1 and transfers[0]['sourceDeductionKg']==510 and labour[0]['quantity']==10
+            pending=context.request.get(base+'/api/paltai_context.php',params={'view':'labour','entity':'TTI','millName':'TTI Rice Mills','date':'2026-10-26','contractor':'Fixture labour contractor'}).json()
+            assert pending['ok'] and len(pending['work'])==1 and pending['work'][0]['pendingKg']==500 and pending['work'][0]['pendingBags']==10
             assert transfers[0]['date']==labour[0]['date']=='2026-10-26'
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();stock=mill.evaluate("computedStockRows()");assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — SOURCE')==490
             assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — QA PALTAI')==500

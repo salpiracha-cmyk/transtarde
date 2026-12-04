@@ -31,11 +31,19 @@ function pt_context_bill_status(?array $source,array $books):array {
     return ['state'=>$paid?'Paid':'Already billed','reference'=>(string)($source['billNo']??$source['ref']??'')];
 }
 
+function pt_context_work_status(array $work,array $books):array {
+    $status=array_map(static fn($bill)=>pt_context_bill_status($bill,$books),$work['bills']);
+    $state=$work['coveredKg']<=0?'Pending labour bill':($work['pendingKg']>0?'Partially billed':'Paid');
+    if($state==='Paid'&&array_filter($status,static fn($item)=>$item['state']!=='Paid'))$state='Already billed';
+    return ['state'=>$state,'reference'=>implode(', ',array_filter(array_column($status,'reference'))),'coveredKg'=>$work['coveredKg'],'pendingKg'=>$work['pendingKg']];
+}
+
 try{
     $user=tt_require_login();
     if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET')pt_context_response(['ok'=>false,'error'=>'This Paltai view is read only.'],405);
-    if(!tt_user_can_open_module($user,'Mill')||(!tt_user_can_module_action($user,'Mill','production','Create')&&!tt_user_can_module_action($user,'Mill','production','Edit'))){
-        pt_context_response(['ok'=>false,'error'=>'Production entry permission is required.'],403);
+    $labourView=($_GET['view']??'')==='labour';$section=$labourView?'labour':'production';
+    if(!tt_user_can_open_module($user,'Mill')||(!tt_user_can_module_action($user,'Mill',$section,'Create')&&!tt_user_can_module_action($user,'Mill',$section,'Edit'))){
+        pt_context_response(['ok'=>false,'error'=>($labourView?'Labour bill':'Production').' entry permission is required.'],403);
     }
     $scope=['entity'=>(string)($_GET['entity']??''),'millName'=>trim((string)($_GET['millName']??''))];
     if(!in_array($scope['entity'],['TTI','BRM'],true)||$scope['millName']===''||!os_entity($user,$scope['entity'])||!os_location($user,$scope['millName'])){
@@ -51,18 +59,44 @@ try{
     if(!$known)pt_context_response(['ok'=>false,'error'=>'Select the saved mill in this company.'],403);
     tt_release_read_session();
     $values=tt_inv_read_values();$contractors=pt_contractors($masters,$scope['entity']);
-    $stock=pt_available_stock($values,$scope,$date);
+    if($labourView){
+        $contractor=trim((string)($_GET['contractor']??''));$work=[];
+        if(!in_array(strtolower($contractor),array_map('strtolower',$contractors),true))pt_context_response(['ok'=>false,'error'=>'Select a saved labour contractor.'],422);
+        foreach(tt_inv_rows(pt_effects($values),'tt32labourfeed') as $item){
+            if(!isset($item['pendingKg'])||$item['pendingKg']<=0||!tt_inv_same_scope($scope,$item)||$item['date']>$date||strcasecmp($item['labourContractor'],$contractor)!==0)continue;
+            $work[]=array_intersect_key($item,array_flip(['id','paltaiSourceId','date','brand','particular','rate','bagSize','pendingKg','pendingBags']));
+        }
+        pt_context_response(['ok'=>true,'work'=>$work]);
+    }
+    $stock=pt_available_stock($values,$scope,$date);$broken=pt_broken_source_balances($values,$scope,$date,$stock);
     $destinations=pt_destinations($values,$scope,$stock);$sources=[];
-    foreach($destinations as $name)if(($stock[$name]??0)>0)$sources[]=['name'=>$name,'kg'=>$stock[$name]];
+    foreach($destinations as $name){
+        $kg=$stock[$name]??0;if($kg<=0)continue;
+        if(!tt_inv_is_byproduct($name)){$sources[]=['name'=>$name,'kg'=>$kg];continue;}
+        foreach($broken[$name]??[] as $product=>$sourceKg){
+            $variety=explode(' — ',$product,2)[0];
+            $sources[]=['name'=>$name,'key'=>tt_inv_json([$name,$product]),'label'=>$variety.' — '.$name,'kg'=>$sourceKg,'sourceProduct'=>$product,
+                'rawStockName'=>tt_product_display('RICE',tt_product_base($variety),'RAW',tt_product_type_from_name($variety))];
+        }
+    }
     $bills=tt_inv_rows($values,'tt38labourbills');$books=ml_read_accounts();$history=[];
-    foreach(array_reverse(tt_inv_rows($values,'tt32stockadj')) as $row){
+    $transfers=tt_inv_rows($values,'tt32stockadj');$work=pt_bill_coverage($bills,$transfers);
+    foreach(array_reverse($transfers) as $row){
         if(($row['paltaiVersion']??0)!==2||!tt_inv_same_scope($scope,$row))continue;
-        $history[]=array_intersect_key($row,array_flip(['id','date','from','to','weightKg','labourContractor']))+pt_context_bill_status(pt_covered_bill($bills,$row),$books);
+        $entry=$work[(string)$row['id']];
+        $history[]=array_intersect_key($row,array_flip(['id','date','from','to','weightKg','labourContractor']))+pt_context_work_status($entry,$books);
         if(count($history)>=10)break;
     }
     $contractor=$contractors[(string)($_GET['contractorId']??'')]??'';$to=(string)($_GET['to']??'');
-    $outputBagSize=(float)($_GET['outputBagSize']??0);
-    $coverage=$contractor!==''&&in_array($to,$destinations,true)?pt_context_bill_status(pt_covered_bill($bills,$scope+['date'=>$date,'to'=>$to,'labourContractor'=>$contractor,'outputBagSize'=>$outputBagSize]),$books):null;
+    $size=(float)($_GET['outputBagSize']??0);$bags=(float)($_GET['outputBags']??0);$coverage=null;
+    if($contractor!==''&&in_array($to,$destinations,true)){
+        $preview=$scope+['id'=>'paltai-preview','type'=>'Paltai Transfer','paltaiVersion'=>2,'date'=>$date,'to'=>$to,'labourContractor'=>$contractor,'outputBagSize'=>$size,'weightKg'=>$size*$bags];
+        if($size>0&&$bags>0&&is_finite($preview['weightKg']))$coverage=pt_context_work_status(pt_bill_coverage($bills,[...$transfers,$preview])['paltai-preview'],$books);
+        else{
+            $candidate=pt_covered_bill($bills,$preview);
+            $coverage=$candidate?['state'=>'Previous labour bill','reference'=>$candidate['billNo']??$candidate['ref']??'']:['state'=>'Pending labour bill','reference'=>''];
+        }
+    }
     pt_context_response(['ok'=>true,'date'=>$date,'sources'=>$sources,'destinations'=>$destinations,'contractors'=>(object)$contractors,'coverage'=>$coverage,'history'=>$history]);
 }catch(Throwable $e){
     error_log('Paltai context: '.$e->getMessage());pt_context_response(['ok'=>false,'error'=>'The saved Paltai stock and labour information could not be checked.'],500);
