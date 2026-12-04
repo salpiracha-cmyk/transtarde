@@ -26,7 +26,7 @@ const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('
  assert(await control('direction').isEnabled());assert(await required('contractRef'));assert(await required('freightEstimateUSDPerMT'));
  assert.equal(await control('goodsEstimatePKRPerMT').isVisible(),true);
  assert.equal(await page.locator('#dtIndicativeFOB').isVisible(),false,'An unpriced agreement has no FOB value');
- assert(await control('incoterm').locator('option[value=EX_MILL]').isDisabled());
+ assert(await control('incoterm').locator('option[value=EX_MILL]').evaluate(option=>option.disabled&&option.hidden));
  await control('price').fill('590');
  await control('incoterm').selectOption('CIF');
  assert(await required('insuranceEstimateUSDPerMT'));
