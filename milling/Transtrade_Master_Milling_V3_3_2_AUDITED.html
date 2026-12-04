@@ -2320,7 +2320,7 @@ async function refreshStandalonePaltai({preserveStatus=false}={}){
   options(paltaiContractor,Object.entries(result.contractors),contractorId,'Select contractor');
   paltaiContext={...result,millName:scope.millName,entity:scope.entity};paltaiSave.disabled=false;
   paltaiRateField.hidden=result.coverage?.pendingKg===0;
-  const labourStatus=x=>[x.state,x.reference,x.pendingKg>0?x.pendingKg.toLocaleString()+' kg unbilled':''].filter(Boolean).join(' · ');
+  const labourStatus=x=>[x.state,x.reference,Number.isFinite(x.pendingKg)?x.pendingKg.toLocaleString()+' kg unbilled':''].filter(Boolean).join(' · ');
   if(!preserveStatus)paltaiStatus.textContent=result.coverage?labourStatus(result.coverage):'';
   const rows=result.history.map(x=>`<tr><td>${escHtml(x.date)}</td><td>${escHtml(x.from)}</td><td>${escHtml(x.to)}</td><td>${Number(x.weightKg).toLocaleString()}</td><td>${escHtml(labourStatus(x))}${result.canLinkBill&&x.pendingKg>0?` <button type="button" data-paltai-bill="${escHtml(String(x.id))}">Link posted bill</button>`:''}</td></tr>`);
   paltaiHistory.innerHTML=rows.length?'<h4>Recent Paltai</h4><table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Kg</th><th>Labour</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>':'';
@@ -2343,7 +2343,8 @@ paltaiHistory.addEventListener('click',async event=>{
   if(!response.ok||!data.ok)throw Error(data.error||'Posted labour bills could not be checked.');
   state.options=data.options;
   for(const [index,option] of state.options.entries()){
-   paltaiBillLinkLine.add(new Option(`${option.reference} · ${option.label} · through ${option.periodTo} · ${option.availableKg.toLocaleString()} kg available`,String(index)));
+   const periodEnd=window.TT_DATE?.display(option.periodTo)||option.periodTo;
+   paltaiBillLinkLine.add(new Option(`${option.reference} · ${option.label} · through ${periodEnd} · ${option.availableKg.toLocaleString()} kg available`,String(index)));
   }
   paltaiBillLinkStatus.textContent=state.options.length?`${transfer.pendingKg.toLocaleString()} kg unbilled for ${transfer.to}. Choose the posted line that already covers this work.`:'No posted bill line has available weight for this transfer.';
  }catch(error){if(paltaiBillingLink===state)paltaiBillLinkStatus.textContent=error.message;}

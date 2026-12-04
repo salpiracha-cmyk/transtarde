@@ -225,7 +225,7 @@ def run():
             prior_link_books=books.read_bytes()
             mill.get_by_role('button',name='Link posted bill',exact=True).click()
             link_dialog=mill.get_by_role('dialog',name='Link posted labour bill')
-            link_dialog.get_by_role('option',name=re.compile('LB-PRIOR')).wait_for(state='attached')
+            link_dialog.get_by_role('option',name=re.compile('LB-PRIOR.*24-10-2026')).wait_for(state='attached')
             link_dialog.get_by_label('Posted bill line').select_option('0')
             assert link_dialog.locator('#paltaiBillLinkKg').input_value()=='500'
             assert link_dialog.get_by_role('textbox',name='Weight covered (kg)').input_value()=='500'
@@ -234,6 +234,7 @@ def run():
                 link_dialog.get_by_role('button',name='Link bill',exact=True).click()
             link_dialog.wait_for(state='hidden')
             mill.locator('#paltaiStatus').filter(has_text='LB-PRIOR linked · 0 kg unbilled.').wait_for()
+            mill.locator('#paltaiHistory').get_by_role('row',name=re.compile('Already billed.*LB-PRIOR.*0 kg unbilled')).wait_for()
             body=link_write.value.post_data_json
             replay=context.request.post(base+'/api/paltai_context.php',data=body).json()
             assert replay['ok'] and replay['coverage']['pendingKg']==0
