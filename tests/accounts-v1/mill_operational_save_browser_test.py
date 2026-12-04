@@ -27,8 +27,15 @@ tt_ensure_data_dir();file_put_contents(TT_STORE_FILE,json_encode(['users'=>[$use
 file_put_contents(TT_DATA_DIR.'/operations.json',json_encode(['revision'=>0,'values'=>['tt32stockadj'=>json_encode([['id'=>'fixture-raw-opening','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','date'=>'2026-07-01','openingStock'=>true,'readyRiceKg'=>10000,'brand'=>'IRRI-6 White Raw Rice','stockName'=>'IRRI-6 White Raw Rice'],['id'=>'fixture-opening','baseVariety'=>'IRRI-6','riceType'=>'White','date'=>'2026-07-01','byProducts'=>['Sweeping'=>600,'Powder'=>3592],'entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','openingStock'=>true,'readyRiceKg'=>1000,'brand'=>'IRRI-6 White Rice — SOURCE','stockName'=>'IRRI-6 White Rice — SOURCE'],['id'=>'fixture-exporter-opening','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','openingStock'=>true,'readyRiceKg'=>1000,'brand'=>'QA BRAND','stockName'=>'QA BRAND']]),'tt30mills'=>json_encode([['id'=>1,'name'=>'TTI Rice Mills','entity'=>'TTI','type'=>'Own / Default'],['id'=>2,'name'=>'QA Receiving Mill','entity'=>'TTI','type'=>'Own']]),'tt30bags'=>json_encode([['id'=>100,'entity'=>'TTI','mill'=>'TTI Rice Mills','brand'=>'QA PRODUCTION','size'=>'50 kg','bagType'=>'PP','ordered'=>100,'received'=>100,'poNo'=>'QA-PO','poLineKey'=>'L1']]),'tt33bagreceipts'=>json_encode([['id'=>101,'bagId'=>100,'date'=>'2026-10-01','qty'=>100]])],'meta'=>[]]));
 $opsPath=TT_DATA_DIR.'/operations.json';$ops=json_decode(file_get_contents($opsPath),true);
 $ops['values']['tt30ship']=json_encode([['id'=>'fixture-paltai-destination','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','brand'=>'QA PALTAI','stockSourceName'=>'IRRI-6 White Rice — QA PALTAI','containers'=>[]]]);
+$ops['values']['tt38labourbills']=json_encode([['id'=>'prior-paltai','billNo'=>'LB-PRIOR','entity'=>'TTI','millId'=>1,'millName'=>'TTI Rice Mills','date'=>'2026-10-25','from'=>'2026-10-01','till'=>'2026-10-24','contractor'=>'Fixture labour contractor','commodity'=>'Rice','amount'=>96,'lines'=>[['label'=>'Paltai QA PALTAI','qty'=>600,'basis'=>'Per 50 kg','rate'=>8]]]]);
 file_put_contents($opsPath,json_encode($ops));
 file_put_contents(TT_DATA_DIR.'/accounts.json',json_encode(['revision'=>0,'journals'=>['FIXTURE-MILL-FUND'=>['id'=>'FIXTURE-MILL-FUND','entity'=>'TTI','date'=>'2026-07-01','status'=>'Posted','sourceType'=>'JV','lines'=>[['account'=>'1120','millLocationId'=>'mills-1','debit'=>1000,'credit'=>0],['account'=>'3400','debit'=>0,'credit'=>1000]]]],'supplierBills'=>new stdClass()]));
+$booksPath=TT_DATA_DIR.'/accounts.json';$books=json_decode(file_get_contents($booksPath),true);
+$sourceKey='MILL|TTI|1|tt38labourbills|prior-paltai';
+$books['journals']['QA-PALTAI-POST']=['id'=>'QA-PALTAI-POST','entity'=>'TTI','date'=>'2026-10-25','status'=>'Posted','meta'=>['millSourceKey'=>$sourceKey]];
+$books['supplierBills']['QA-PALTAI-BILL']=['id'=>'QA-PALTAI-BILL','entity'=>'TTI','status'=>'Open','amount'=>96];
+$books['millLiabilities'][$sourceKey]=['status'=>'Posted','billId'=>'QA-PALTAI-BILL','journalId'=>'QA-PALTAI-POST'];
+file_put_contents($booksPath,json_encode($books));
 file_put_contents(__DIR__.'/credentials.json',json_encode(['password'=>$password,'dataDir'=>TT_DATA_DIR]));
 '''
 
@@ -215,6 +222,30 @@ def run():
             pending=context.request.get(base+'/api/paltai_context.php',params={'view':'labour','entity':'TTI','millName':'TTI Rice Mills','date':'2026-10-26','contractor':'Fixture labour contractor'}).json()
             assert pending['ok'] and len(pending['work'])==1 and pending['work'][0]['pendingKg']==500 and pending['work'][0]['pendingBags']==10
             assert transfers[0]['date']==labour[0]['date']=='2026-10-26'
+            prior_link_books=books.read_bytes()
+            mill.get_by_role('button',name='Link posted bill',exact=True).click()
+            link_dialog=mill.get_by_role('dialog',name='Link posted labour bill')
+            link_dialog.get_by_role('option',name=re.compile('LB-PRIOR.*24-10-2026')).wait_for(state='attached')
+            link_dialog.get_by_label('Posted bill line').select_option('0')
+            assert link_dialog.locator('#paltaiBillLinkKg').input_value()=='500'
+            assert link_dialog.get_by_role('textbox',name='Weight covered (kg)').input_value()=='500'
+            link_dialog.get_by_label('Reason for the link').fill('Verified on the earlier posted contractor bill.')
+            with mill.expect_request(lambda request:request.method=='POST' and request.url.endswith('/api/paltai_context.php')) as link_write:
+                link_dialog.get_by_role('button',name='Link bill',exact=True).click()
+            link_dialog.wait_for(state='hidden')
+            mill.locator('#paltaiStatus').filter(has_text='LB-PRIOR linked · 0 kg unbilled.').wait_for()
+            mill.locator('#paltaiHistory').get_by_role('row',name=re.compile('Already billed.*LB-PRIOR.*0 kg unbilled')).wait_for()
+            body=link_write.value.post_data_json
+            replay=context.request.post(base+'/api/paltai_context.php',data=body).json()
+            assert replay['ok'] and replay['coverage']['pendingKg']==0
+            assert not context.request.post(base+'/api/paltai_context.php',data={**body,'requestId':'different-identity-0000'}).ok
+            assert books.read_bytes()==prior_link_books
+            linked_op=context.request.get(base+'/api/operations.mysql.php').json()
+            assert linked_op['values']['tt32stockadj']==op['values']['tt32stockadj']
+            assert linked_op['values']['tt38labourbills']==op['values']['tt38labourbills']
+            assert 'tt42paltaibilllinks' not in linked_op['values']
+            pending=context.request.get(base+'/api/paltai_context.php',params={'view':'labour','entity':'TTI','millName':'TTI Rice Mills','date':'2026-10-26','contractor':'Fixture labour contractor'}).json()
+            assert pending['ok'] and pending['work']==[]
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();stock=mill.evaluate("computedStockRows()");assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — SOURCE')==490
             assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Rice — QA PALTAI')==500
             # Return existing sweeping to raw rice: one physical movement, no labour, safe lost-ack retry.
