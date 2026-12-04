@@ -133,7 +133,7 @@ function pt_effects(array $values):array{
     $changed=false;
     foreach(tt_inv_rows($values,'tt32stockadj')as$row){if(($row['type']??'')!=='Paltai Transfer'||!in_array($row['paltaiVersion']??0,[1,2],true))continue;
         $id=(string)$row['id'];$labour=tt_inv_scope($row)+['id'=>'PALTAI|'.$id,'paltaiSourceId'=>$id,'serverManaged'=>true,'date'=>$row['date'],'brand'=>$row['to'],'particular'=>'Paltai '.$row['outputBagSize'].'kg','quantity'=>$row['currentBrandBags'],'rate'=>$row['labourRate'],'status'=>'Pending'];
-        if(($row['paltaiVersion']??0)===2)$labour+=['labourContractor'=>$row['labourContractor'],'coveredBillId'=>$row['labourBillId']??''];
+        if(($row['paltaiVersion']??0)===2)$labour+=['labourContractor'=>$row['labourContractor'],'coveredBillId'=>$row['labourBillId']??'','bagSize'=>$row['outputBagSize']];
         if(isset($bySource[$id])){if($feed[$bySource[$id]]!=$labour){$feed[$bySource[$id]]=$labour;$changed=true;}}else{$feed[]=$labour;$changed=true;}
     }
     if($changed)$values['tt32labourfeed']=tt_inv_json($feed);return $values;

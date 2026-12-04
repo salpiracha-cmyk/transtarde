@@ -34,12 +34,18 @@ ctx.generateLabourDraft();
 assert.match(alerts.at(-1),/start on or after 25-11-2026/);
 ctx.labFrom.value='2026-11-25';
 data.set('slips',[{...own,arrivalDate:'2026-11-28',payableWeight:500}]);
-data.set('feed',[{...own,date:'2026-11-28',particular:'50 kg',quantity:3}]);
+data.set('feed',[
+ {...own,date:'2026-11-28',particular:'50 kg',quantity:3},
+ {...own,id:'PALTAI|P1',paltaiSourceId:'P1',date:'2026-10-28',particular:'Paltai 50kg',brand:'New brand',quantity:10,bagSize:50,labourContractor:azad.contractor},
+ {...own,id:'PALTAI|P2',paltaiSourceId:'P2',date:'2026-11-20',particular:'Paltai 50kg',brand:'MEGA',quantity:10,bagSize:50,labourContractor:azad.contractor,coveredBillId:String(azad.id)}
+]);
 data.set('ship',[{...own,containers:[{date:'2026-11-28',weight:28000}]}]);
 ctx.labourDraftLines=[];ctx.generateLabourDraft();
 const price=key=>ctx.labourDraftLines.find(line=>line.key===key).rate;
 assert.equal(price('milling'),54);
 assert.equal(price('paltai50'),20);
+assert.equal(price('PALTAI|P1'),20,'Uncovered late Paltai carries the confirmed same-size rate into the next bill');
+assert.equal(ctx.labourDraftLines.some(line=>line.paltaiSourceId==='P2'),false,'Work already covered by an earlier bill stays out of the draft');
 assert.equal(price('paper'),null,'An example master rate is never charged when there is no agreement');
 assert.match(alerts.at(-1),/blank work lines/);
 assert.equal(ctx.rateByKey('reprocess').rate,45);
