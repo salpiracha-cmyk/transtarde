@@ -17,8 +17,10 @@
   }
   if(!entries.length)return;
   const panel=make('section');panel.className='card';panel.dataset.millSharedRecovery='';panel.append(make('h3','Check saved entries'));
+  const refreshVisibility=()=>{panel.hidden=![...panel.children].slice(1).some(row=>!row.hidden);};
   for(const {intent,key,raw} of entries){
    const row=make('div'),note=make('p'),details=make('div'),actions=make('div');actions.className='actions';
+   row.hidden=intent.key==='tt30bags';
    const label=intent.bagProjection?'Export bag order sync':sources[intent.key]||'Milling entry';
    const check=make('button','Check server'),retry=make('button','Retry original save');
    check.type=retry.type='button';retry.hidden=true;note.setAttribute('role','status');
@@ -47,22 +49,26 @@
      if(force||!request){request=window.TT_SHARED_SYNC.inspectLegacy(intent);checked.set(raw,request);}
      const result=await request;
      const current=localStorage.getItem(key);
+     if(result.status==='projection'&&current===null){checked.delete(raw);row.remove();if(!panel.querySelector('h4'))panel.remove();return;}
      if(current!==raw&&!(current===null&&result.status==='saved')){show();return;}
      showResult(result);
     }catch{checked.delete(raw);note.textContent='Server status is unavailable. The device copy is retained.';}
-    finally{check.disabled=false;}
+    finally{check.disabled=false;row.hidden=false;refreshVisibility();}
    }
    check.onclick=()=>void checkServer(true);
    retry.onclick=async()=>{
     if(retry.disabled)return;retry.disabled=true;check.disabled=true;
     try{
      if(localStorage.getItem(key)!==raw){note.textContent='The device copy changed. Reopen this screen before retrying.';retry.hidden=true;return;}
-     await window.TT_SHARED_SYNC.recoverLegacy(intent);checked.delete(raw);note.textContent='Saved on server.';retry.hidden=check.hidden=true;
+     const result=await window.TT_SHARED_SYNC.recoverLegacy(intent);checked.delete(raw);
+     if(result.status==='projection'){show();return;}
+     note.textContent='Saved on server.';retry.hidden=check.hidden=true;
     }catch(error){checked.delete(raw);note.textContent=error.message;retry.hidden=true;}
     finally{retry.disabled=check.disabled=false;}
    };
    void checkServer();
   }
+  refreshVisibility();
   host.prepend(panel);
  }
  const original=window.openPanel;if(typeof original==='function')window.openPanel=function(){const result=original.apply(this,arguments);show();return result;};window.TT_MILL_SHARED_RECOVERY={show};
