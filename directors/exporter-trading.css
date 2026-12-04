@@ -59,3 +59,5 @@
 .recoveryActions button{font-size:11px;padding:5px 8px}
 @media print{.recoveryActions{display:none!important}}
 #dtWorkspace .costResults{align-self:start}
+
+.directorDealDialog .dealOptions{margin:14px 0;border:1px solid #dce4ed;border-radius:6px;padding:9px 12px}.directorDealDialog .dealOptions summary{cursor:pointer;font-weight:700}.directorDealDialog [data-product-summary]{font-weight:400}.directorDealDialog .dealOptions[open]>summary{margin-bottom:10px}.directorDealDialog [data-soda-status]{margin:8px 0}.directorDealDialog [data-bag-other-share],.directorDealDialog [data-other-profit-share]{margin:5px 0 10px}
