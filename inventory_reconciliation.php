@@ -258,30 +258,49 @@ function tt_inv_physical_name(string $name,array $record): string {
     $variety=$base!=='' ? tt_product_display((string)($record['commodity']??'RICE'),$base,'FINISHED',$riceType) : 'UNASSIGNED VARIETY';
     return $variety.' — '.$product;
 }
-function tt_inv_physical_stock(array $values,array $scope,?callable $observe=null): array {
-    $total=[];$records=[];
+function tt_inv_physical_company_stock(array $values,array $scope,?callable $observe=null): array {
+    $total=[];$records=[];$paltaiSources=[];unset($scope['physicalPool']);
     foreach(array_slice(TT_INV_SOURCE_KEYS,0,6)as$key)foreach(tt_inv_rows($values,$key)as$i=>$r)$records[$key][(string)($r['id']??$r['ref']??$r['slip']??'#'.($i+1))]=$r;
     if(!empty($scope['arrivalEstimates']))$records['tt30queue']=tt_inv_pending_arrivals($values);
-    foreach(['TTI','BRM']as$entity){
-        $company=$scope;unset($company['physicalPool']);$company['entity']=$entity;
-        tt_inv_stock($values,$company,static function(array $event)use(&$total,$records,$observe,$entity):void{
-            $record=$records[$event['source']][$event['sourceId']]??[];
-            $name=tt_inv_physical_name($event['product'],$record);
-            $total[$name]=round(($total[$name]??0)+(float)$event['kg'],3);
-            if($observe){$event['sourceStockName']=$event['product'];$event['product']=$name;$event['sourceEntity']=$entity;$observe($event);}
-        });
+    tt_inv_stock($values,$scope,static function(array $event)use(&$total,&$paltaiSources,$records,$observe,$values,$scope):void{
+        $record=$records[$event['source']][$event['sourceId']]??[];
+        $name=tt_inv_physical_name($event['product'],$record);
+        if(($record['type']??'')==='Paltai Transfer'&&tt_inv_is_byproduct($event['product'])&&tt_inv_is_byproduct((string)($record['from']??''))){
+            $id=$event['sourceId'];
+            if(!array_key_exists($id,$paltaiSources))$paltaiSources[$id]=pt_broken_origin($values,$scope,$record['from'],(string)$record['date']);
+            $name=($record['sourceProduct']??$paltaiSources[$id])?:$name;
+        }
+        $total[$name]=round(($total[$name]??0)+(float)$event['kg'],3);
+        if($observe){$event['sourceStockName']=$event['product'];$event['product']=$name;$event['sourceEntity']=tt_inv_entity($scope);$observe($event);}
+    });
+    return $total;
+}
+function tt_inv_physical_stock(array $values,array $scope,?callable $observe=null): array {
+    $total=[];
+    foreach(['TTI','BRM']as$entity)foreach(tt_inv_physical_company_stock($values,array_replace($scope,['entity'=>$entity]),$observe) as $name=>$kg){
+        $total[$name]=round(($total[$name]??0)+$kg,3);
     }
     return $total;
 }
 /** Same quantity ledger as Milling; management-only rows never become production. */
 function tt_inv_stock(array $values,array $scope, ?callable $observe=null): array {
     if(!empty($scope['physicalPool']))return tt_inv_physical_stock($values,$scope,$observe);
-    $m=[];$context=[];
-    $add=static function(string $n,float $kg)use(&$m,&$context,$observe):void{
+    $m=[];$context=[];$record=[];$sourceIdentities=[];$brokenRoutes=pt_broken_export_routes($values,$scope);
+    $add=static function(string $n,float $kg)use(&$m,&$context,&$record,&$sourceIdentities,$brokenRoutes,$values,$scope,$observe):void{
+        if($brokenRoutes&&str_starts_with($n,'B2 — ')){
+            $product=tt_inv_physical_name($n,$record);
+            if(($record['type']??'')==='Paltai Transfer'&&tt_inv_is_byproduct((string)($record['from']??''))){
+                $id=$context['sourceId'];
+                if(!array_key_exists($id,$sourceIdentities))$sourceIdentities[$id]=$record['sourceProduct']??pt_broken_origin($values,$scope,$record['from'],(string)$record['date']);
+                $product=$sourceIdentities[$id]??$product;
+            }
+            $n=pt_broken_export_name($brokenRoutes,$n,$product)??$n;
+        }
         $before=$m[$n]??0.;$m[$n]=round($before+$kg,3);
         if($observe)$observe($context+['product'=>$n,'kg'=>round($m[$n]-$before,3)]);
     };
-    $source=static function(string $key,array $r,int $index,string $kind)use(&$context):void{
+    $source=static function(string $key,array $r,int $index,string $kind)use(&$context,&$record):void{
+        $record=$r;
         $date=(string)($r['unloadingDate']??$r['arrivalDate']??$r['date']??'');
         $context=['source'=>$key,'sourceId'=>(string)($r['id']??$r['ref']??$r['slip']??'#'.($index+1)),'date'=>mr_valid_date($date)?$date:'','kind'=>$kind,'basis'=>'Recorded quantity','scopeVerified'=>trim((string)($r['entity']??''))!==''&&trim((string)($r['millName']??$r['locationName']??$r['mill']??$r['stockLocation']??''))!==''];
     };
@@ -322,6 +341,7 @@ function tt_inv_stock(array $values,array $scope, ?callable $observe=null): arra
         $add(!empty($r['stockSourceName'])?(string)$r['stockSourceName']:(($r['product']??'')==='Ready Rice'?tt_inv_resolve_stock($m,$r):(string)($r['brand']??$r['product']??'Unknown')),-$kg);
     }
     $adjustments=tt_inv_rows($values,'tt32stockadj');$repacked=[];
+    foreach($brokenRoutes as $brands)foreach($brands as $destination)$repacked[$destination]=true;
     foreach($adjustments as $r)if(($r['type']??'')==='Paltai Transfer'&&($r['paltaiVersion']??0)===2&&tt_inv_same_scope($scope,$r))$repacked[$r['to']]=true;
     foreach(tt_inv_rows($values,'tt30ship')as$i=>$r)if(tt_inv_same_scope($scope,$r)){$source('tt30ship',$r,$i,'Export loading');$context['parts']=array_map(static fn($x)=>['date'=>(string)($x['date']??(substr((string)($x['gateTime']??''),0,10)?:($r['date']??''))),'kg'=>-tt_inv_cargo_kg($x,'shipment')],(array)($r['containers']??[]));
         $kg=array_sum(array_map(static fn($x)=>tt_inv_cargo_kg($x,'shipment'),(array)($r['containers']??[])));

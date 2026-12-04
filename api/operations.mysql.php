@@ -940,7 +940,7 @@ try {
     tt_maybe_auto_backup();
     $pohanchHandoff = $key === 'tt30slips' ? pr_handoff_lock() : null;
     $inventoryLock=false;
-    if(in_array($key,array_merge(TT_INV_SOURCE_KEYS,['tt30bags','tt33bagreceipts']),true)){
+    if(in_array($key,array_merge(TT_INV_SOURCE_KEYS,['tt30bags','tt33bagreceipts','tt38labourbills']),true)){
         $lock=$db->prepare('SELECT GET_LOCK(?,10)');$lock->execute(['tt_inventory_'.substr(hash('sha256',operations_env('DB_NAME')),0,24)]);
         if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Inventory is being saved; retry.');$inventoryLock=true;
     }

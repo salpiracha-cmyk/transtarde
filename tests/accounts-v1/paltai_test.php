@@ -60,3 +60,37 @@ pt_check(pt_covered_bill([$covered,$next],$earlier)['id']==='NEXT','Backdated wo
 pt_reject(fn()=>pt_guard_new_bill($unbilled,tt_inv_json([$covered,$next,array_replace($next,['id'=>'DUPLICATE'])])),'The same Paltai work cannot be included in two bills');
 pt_reject(fn()=>pt_guard_bill_links($next,array_replace($next,['lines'=>[array_replace($line,['qty'=>30])]])),'A labour correction cannot alter the underlying repacked quantity');
 echo "PASS retrospective branded stock, scoped bill linkage, one-time billing and late unbilled entries\n";
+
+$produce=$scope+['id'=>'broken-production','date'=>'2026-10-16','baseVariety'=>'IRRI-6','riceType'=>'White','rows'=>[
+    ['product'=>'B2 — LOCAL','bags'=>17,'bagWeight'=>50],['product'=>'B2 — DEST','bags'=>6,'bagWeight'=>50]
+]];
+$repack=array_replace($dated,['id'=>'saved-broken','from'=>'B2 — LOCAL','to'=>'B2 — DEST','sourceDeductionKg'=>500,'sourceBags'=>5,'sweepingKg'=>0,'rawRiceKg'=>0]);
+$qualityShipment=array_replace($identifiedShipment,['containers'=>[['date'=>'2026-10-26','weight'=>790]]]);
+$batch=['tt30prod'=>tt_inv_json([$produce]),'tt32stockadj'=>tt_inv_json([$repack]),'tt30ship'=>tt_inv_json([$qualityShipment]),
+    'transtrade_export_v3_operational'=>tt_inv_json(['contracts'=>[['ref'=>'CONTRACT-B2','broken'=>'100% Broken']]])];
+$qualityShipment['contractRef']='CONTRACT-B2';$batch['tt30ship']=tt_inv_json([$qualityShipment]);
+$stock=tt_inv_physical_company_stock($batch,$scope);
+pt_check($stock['IRRI-6 White Rice — B2']===350.0&&$stock[$target]===10.0&&!isset($stock['UNASSIGNED VARIETY — B2']),'Saved B2 moves and already branded production must offset the same dispatch without a second stock movement');
+pt_check(tt_inv_rows($batch,'tt32stockadj')===[$repack],'Legacy stock reconciliation does not rewrite the saved transfer');
+$trial=$batch;$trial['tt32stockadj']='[]';$canonical=array_replace($repack,['to'=>$target]);$new=$save($trial,[$canonical]);
+pt_check(tt_inv_rows($new,'tt32stockadj')[0]['sourceProduct']==='IRRI-6 White Rice — B2','New B2 transfers persist the confirmed source variety');
+pt_check(tt_inv_physical_company_stock($new,$scope)===$stock,'New and legacy transfers reconcile to the same physical totals');
+$otherRice=array_replace($produce,['id'=>'other-broken','baseVariety'=>'PK-386','rows'=>[['product'=>'B2 — LOCAL','bags'=>20,'bagWeight'=>50]]]);
+pt_reject(fn()=>$save(array_replace($trial,['tt30prod'=>tt_inv_json([$produce,$otherRice])]),[$canonical]),'An ambiguous legacy marking must not draw the wrong variety');
+$normal=$batch;$normal['transtrade_export_v3_operational']=tt_inv_json(['contracts'=>[['ref'=>'CONTRACT-B2','broken'=>'5% Broken']]]);
+pt_check(tt_inv_physical_company_stock($normal,$scope)[$target]===-790.0,'100% broken bag stock cannot satisfy a different quality');
+
+$partial=array_replace($covered,['lines'=>[['label'=>'Paltai Broken DEST','qty'=>325,'basis'=>'Per 50 kg']]]);
+$other=array_replace($repack,['id'=>'next-broken']);
+$coverage=pt_bill_coverage([$partial],[$repack,$other]);
+pt_check($coverage['saved-broken']['coveredKg']===325.0&&$coverage['saved-broken']['pendingKg']===175.0&&$coverage['saved-broken']['pendingBags']===7.0,'Only the unbilled weight becomes equivalent output bags');
+pt_check($coverage['next-broken']['pendingKg']===500.0,'A historical quantity cannot cover a second matching transfer');
+$partialValues=array_replace($batch,['tt38labourbills'=>tt_inv_json([$partial])]);
+$residual=array_replace($next,['lines'=>[['label'=>'Paltai DEST','paltaiSourceId'=>'saved-broken','qty'=>7,'basis'=>'Per Bag','rate'=>9]]]);
+pt_reject(fn()=>pt_guard_new_bill($partialValues,tt_inv_json([$partial,array_replace($residual,['lines'=>[array_replace($residual['lines'][0],['qty'=>20])]])])),'A new bill must reject the already billed part');
+pt_guard_new_bill($partialValues,tt_inv_json([$partial,$residual]));
+$billed=pt_bill_coverage([$partial,$residual],[$repack,$other]);
+pt_check($billed['saved-broken']['pendingKg']===0.0&&$billed['next-broken']['pendingKg']===500.0,'Posting the residual still reserves the historical share and closes this transfer only');
+$later=array_replace($repack,['date'=>'2026-10-26']);
+pt_check(pt_bill_coverage([$partial],[$later])['saved-broken']['pendingKg']===500.0,'A bill ending before the transfer cannot cover it');
+echo "PASS exact B2 source and 100% broken destination, legacy read correction, partial-bill capacity and residual once\n";
