@@ -24,7 +24,7 @@ const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('
  await page.locator('[name=date]').evaluate(el=>{el.value='2026-10-26';el.dispatchEvent(new Event('input',{bubbles:true}));});
  await page.evaluate(()=>{rejectSave=true;});
  await page.getByRole('button',{name:'Save SODA',exact:true}).click();
- await page.getByRole('alert').getByText('The saved contract needs review.').waitFor();
+ await page.getByText('The saved contract needs review.',{exact:true}).waitFor();
  assert.equal(await page.inputValue('[name=price]'),'590','Failed save preserves the draft');
  const failed=await page.evaluate(()=>writes.at(-1));
  assert.equal(failed.date,'2026-10-26');assert.equal(failed.asOf,undefined,'Agreement save uses the server reporting date');

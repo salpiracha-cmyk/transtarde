@@ -20,7 +20,6 @@ async function save(body,key,feedback=msg){
  try{
   data=await api({...body,requestKey:keys.get(key).requestKey});
   dirty=false;keys.delete(key);
-  if(body.action==='save_deal'&&data.result?.id)selectedId=data.result.id;
   render();msg(data.result?.postId?'Posted '+data.result.postId+'.':'Saved.');return true;
  }catch(e){feedback(e.message,true);return false;}
  finally{busy=false;$('dtWorkspace').inert=false;$('dtEntity').disabled=false;if(dateInput)dateInput.disabled=false;}
