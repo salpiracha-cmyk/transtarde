@@ -106,6 +106,8 @@ pt_check($linked['next-broken']['pendingKg']===350.0&&$claimed['LB-HIST:0']===65
 $linkedValues=array_replace($batch,['tt32stockadj'=>tt_inv_json([$later]),'tt38labourbills'=>tt_inv_json([$linkedBill]),PT_BILL_LINKS=>tt_inv_json([$link])]);
 pt_check(tt_inv_rows(pt_effects($linkedValues),'tt32labourfeed')[0]['pendingKg']===0,'The linked allocation removes the work from future bill generation');
 pt_check(tt_inv_physical_company_stock($linkedValues,$scope)===tt_inv_physical_company_stock(array_diff_key($linkedValues,[PT_BILL_LINKS=>true]),$scope),'A billing link never changes physical stock');
+pt_check(tt_inv_review_revision($linkedValues)===tt_inv_review_revision(array_diff_key($linkedValues,[PT_BILL_LINKS=>true])),'A billing link must not invalidate a stock review');
+pt_check(in_array(PT_BILL_LINKS,tt_inv_public_values($linkedValues)['restrictedKeys'],true)&&!isset(tt_inv_public_values($linkedValues)['values'][PT_BILL_LINKS]),'Billing links must stay outside public shared state');
 pt_reject(fn()=>pt_guard_new_bill($linkedValues,tt_inv_json([$linkedBill,$residual])),'The linked work must reject a second labour charge');
 pt_reject(fn()=>pt_guard_reconciled_bill([$link],$linkedBill,array_replace($linkedBill,['lines'=>[array_replace($postedLine,['qty'=>651])]])),'A reconciled posted line cannot change beneath the link');
 echo "PASS exact B2 source and 100% broken destination, legacy read correction, partial-bill capacity and residual once\n";
