@@ -374,8 +374,9 @@ if(!$workflowRegister&&in_array($entity,['TTI','BRM'],true)&&in_array($category,
     }
     foreach($estimates as $estimate){
         if(alb_fellow_key($estimate['party'])!==$partyKey)continue;
-        $n=$estimate['amount'];$code=$n!==null&&$n>0?'1230':'2140';
-        if(($account!==''&&$account!==$code)||($category==='customer'&&$code!=='1230')||($category==='supplier'&&$code!=='2140'))continue;
+        $n=$estimate['amount'];$code=$estimate['account']??($n!==null&&$n>0?'1230':'2140');
+        if($code==='2210'&&abs($n??0)<.005)continue;
+        if(($account!==''&&$account!==$code)||($category==='customer'&&$code!=='1230')||($category==='supplier'&&!in_array($code,['2140','2210'],true)))continue;
         $parties[$party]=true;$hasExporterEstimates=true;
         if($n===null)$unpricedExporterEstimates++;
         if($estimate['date']<$from){$opening+=$n??0.;continue;}

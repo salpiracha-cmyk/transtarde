@@ -83,7 +83,22 @@ function dt_loaded_cashflow(array $source,array $s,array $root,array $values,str
     require_once __DIR__.'/fellow_exporter_exposure.php';
     foreach(['TTI','BRM'] as $entity){
         $groups=[];
-        foreach(fe_exposure_rows($s,$root,$values,$entity,$date) as $line)$groups[$line['dealId']][]=$line;
+        foreach(fe_exposure_rows($s,$root,$values,$entity,$date) as $line){
+            if(!array_key_exists('reconciledPostIds',$line)){$groups[$line['dealId']][]=$line;continue;}
+            if(abs($line['amount'])<.005)continue;
+            foreach($source['rows'] as &$book){
+                if($book['entity']!==$entity||($book['account']??'')!=='2210'||$book['currency']!=='PKR'||
+                    !empty($book['excluded'])||$book['amount']===null||array_diff($line['reconciledPostIds'],(array)($book['postIds']??[])))continue;
+                $book['postedAmount']??=$book['amount'];
+                $book['amount']=$book['originalAmount']=round($book['amount']+$line['amount'],2);
+                $book['estimatedAmount']=round(($book['estimatedAmount']??0)+$line['amount'],2);
+                $book['estimateStatus']='ESTIMATE';
+                $book['estimateLines'][]=$line;
+                $book['sourceFingerprint']=hash('sha256',json_encode($book,JSON_THROW_ON_ERROR));
+                break;
+            }
+            unset($book);
+        }
         foreach($groups as $id=>$lines){
             $first=$lines[0];$known=array_values(array_filter($lines,static fn($r)=>$r['amount']!==null));
             $pending=array_values(array_filter($lines,static fn($r)=>$r['amount']===null));

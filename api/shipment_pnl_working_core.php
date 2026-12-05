@@ -32,14 +32,17 @@ function pnl_source(array $statement,array $books,array $root,array $values):arr
         $basis=fe_exposure_rows($books,$root,$values,$lot['costEntity'],$date);
         $prefix='Rice payable · '.$lot['lot'];
         $goods=array_values(array_filter($basis,static fn($r)=>$r['label']===$prefix||
-            str_starts_with($r['label'],$prefix.' · ')));
+            str_starts_with($r['label'],$prefix.' · ')||($r['shipmentId']??'')===$lot['id']&&isset($r['nativeRiceCost'])));
         if($goods&&!array_filter($goods,static fn($r)=>$r['amount']===null)){
-            $defaultGoods=['amount'=>array_sum(array_column($goods,'amount')),'source'=>implode(', ',array_unique(array_column($goods,'reference')))];
+            $value=array_sum(array_map(static fn($r)=>isset($r['nativeRiceCost'])?-$r['nativeRiceCost']:$r['amount'],$goods));
+            $estimated=(bool)array_filter($goods,static fn($r)=>$r['nativeRiceCostIsEstimate']??true);
+            $defaultGoods=['amount'=>$value,'source'=>implode(', ',array_unique(array_column($goods,'reference'))),
+                'basis'=>$estimated?'Saved supplier rice estimate':'Verified supplier bill'];
         }
     }
     foreach(array_slice($statement['rows'],0,-1) as $r){
         $goods=$r['label']==='Cost of goods';
-        if($goods&&$defaultGoods)$r=array_replace($r,['pkr'=>$defaultGoods['amount'],'source'=>$defaultGoods['source'],'basis'=>'Saved supplier rice estimate']);
+        if($goods&&$defaultGoods)$r=array_replace($r,['pkr'=>$defaultGoods['amount'],'source'=>$defaultGoods['source'],'basis'=>$defaultGoods['basis']]);
         $expense=$goods||($r['section']??'')==='EXPENSE'||pnl_heading_kind($r['label'])==='BANK'||($r['pkr']??0)<0;
         $kind=$goods?'GOODS':pnl_heading_kind(($r['kind']??'').' '.$r['label']);
         $add($r,'report|'.$kind.'|'.$r['source'].'|'.$r['label'],$kind,$expense,
