@@ -284,8 +284,7 @@ function bti_prepare_production(array $values,string $json,array $masters,array 
 /** Present issued PO lines even when the older browser bridge never copied them to Milling. */
 function bti_bag_order_catalog(array $values): array {
     $stored=bti_rows($values,'tt30bags');
-    $raw=$values['transtrade_export_v3_operational']??'{}';
-    $root=is_array($raw)?$raw:json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    $root=json_decode((string)($values['transtrade_export_v3_operational']??'{}'),true,512,JSON_THROW_ON_ERROR);
     $known=[];$ids=[];$closed=[];$issued=[];
     foreach ($stored as $row) {
         $ids[(string)($row['id']??'')]=true;

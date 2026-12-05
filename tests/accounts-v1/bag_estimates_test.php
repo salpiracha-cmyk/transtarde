@@ -68,6 +68,13 @@ $outsideBooks['bagSupplierBills']['OLD50']['lineKey']='L1';
 $outsideBooks['bagSupplierBills']['OLD50']['sellerInvoiceDate']='2026-10-03';
 $remaining=bag_estimates_rows($outsideBooks,'2026-10-03',$outsideValues)['rows'][0];
 be_check($remaining['quantity']===440.,'A posted invoice replaces only the quantity it covers');
+$documentOnly=$outsideValues;
+$documentOnly['transtrade_export_v3_operational']['shipments'][0]['seller']='TG';
+$documentOnly['transtrade_export_v3_operational']['shipments'][0]['bagOrders'][0]['deliverTo']=$site;
+$documentOnly['tt30bags']=[];$documentOnly['tt33bagreceipts']=[];
+$documentRows=bag_estimates_rows($outsideBooks,'2026-10-03',$documentOnly)['rows'];
+be_check(count($documentRows)===1&&$documentRows[0]['quantity']===440.,
+    'The original PO delivery mill and the customs company from its unique lot resolve a historical order without a Mill handoff');
 $outsideValues['tt35exload'][0]['bags']=550;
 $conflicted=obr_receipts($outsideValues);
 be_check(empty($conflicted['receipts'])&&count($conflicted['warnings'])===1,'A conflicting saved bag quantity requires review');
