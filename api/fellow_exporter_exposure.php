@@ -272,7 +272,8 @@ function fe_exposure_rows(array $books,array $root,array $values,string $entity,
         }
     }
     foreach($lots as $id=>$lot){
-        if(!isset($shipments[$id]))continue;$shipment=$shipments[$id];$rows=fe_exposure_container_weights($shipment,$values,$date);
+        if(($lot['pakistanExporter']??'')!==$entity||!isset($shipments[$id]))continue;
+        $shipment=$shipments[$id];$rows=fe_exposure_container_weights($shipment,$values,$date);
         if(!$rows)continue;
         $native=fe_exposure_native_payables($books,$lot,$entity,$date);
         $idMatch=(string)($shipment['outsideLoading']['dealId']??$shipment['loadingPlan']['outsideDealId']??'');

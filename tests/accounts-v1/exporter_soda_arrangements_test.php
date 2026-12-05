@@ -59,6 +59,8 @@ $books=['exporterDeals'=>[$khan['id']=>$khan]];
 $rows=fe_exposure_rows($books,$root,[],'TTI',$exposureDate);
 yes(count($rows)===2&&$rows[0]['quantityKg']===54000.&&$rows[0]['amount']===null,'Mill and B/L count each container once, and ambiguous legacy PKR/MT rate is held');
 yes(!fe_exposure_rows($books,$root,[],'BRM',$exposureDate),'Different company cannot inherit the payable');
+$unassigned=$root;$unassigned['shipments'][0]['seller']='TG';
+yes(!fe_exposure_rows($books,$unassigned,[],'TTI',$exposureDate),'A TG shipment requires a saved Pakistan exporter before recognizing its payable');
 $khan['goodsEstimatePKRPerMT']=101000.;
 $books['exporterDeals'][$khan['id']]=$khan;
 $rows=fe_exposure_rows($books,$root,[],'TTI',$exposureDate);
