@@ -41,3 +41,32 @@ near(ss_expense_share(['liabilityAllocations'=>[['id'=>'OURS','amountNative'=>30
 
 $receivedRows=br_purchase_receipts($arp['purchases'],$arpBooks,$arpOps);near(array_sum(array_column($receivedRows,'quantityMT')),150,'Original receipts drilldown reconciles with group received total');check($receivedRows[0]['soda']!==''&&$receivedRows[0]['date']!=='','Receipt identities retain SODA and dated physical source');
 echo "PASS original purchase receipt drilldown reconciliation\n";
+
+require_once __DIR__.'/../../api/shipment_pnl_working_core.php';
+$pnl=pnl_source($with,$s,$root,$ops['values']);
+foreach(['FUMIGATION','PHYTO','BAGS'] as $unbilled){
+    $lines=array_values(array_filter($pnl['rows'],static fn($r)=>$r['kind']===$unbilled));
+    check(count($lines)===1&&$lines[0]['status']==='REVIEW'&&$lines[0]['pkr']===null,'An absent expense remains editable and visibly unpriced: '.$unbilled);
+}
+$freight=array_values(array_filter($pnl['rows'],static fn($r)=>$r['kind']==='FREIGHT'));
+check(count($freight)===1&&$freight[0]['pkr']===100000.&&$freight[0]['sign']===-1,'One posted shipment freight charge enters the working');
+$input=['fingerprint'=>$pnl['fingerprint'],'version'=>0,'rows'=>$pnl['rows']];
+$input['rows'][]=['id'=>'MANUAL-A12345678','heading'=>'Additional document charge','sign'=>-1,'pkr'=>'1000','usd'=>null,'status'=>'CHECKED'];
+$dir=tempnam(sys_get_temp_dir(),'test-pnl-');unlink($dir);
+try{
+    $saved=pnl_saved($dir,$pnl,$input,['username'=>'Fixture']);
+    check($saved['version']===1&&end($saved['rows'])['pkr']===1000.,'Explicitly save an editable expense working');
+    check(pnl_saved($dir,$pnl,$input,['username'=>'Fixture'])===$saved,'Repeating the same save does not create a second version');
+    $input['rows'][0]['heading']='Different revision';
+    try{pnl_saved($dir,$pnl,$input,['username'=>'Fixture']);throw new RuntimeException('A stale edit unexpectedly saved');}catch(UnexpectedValueException){}
+    check(pnl_saved($dir,$pnl,null,[])===$saved,'Stale edit preserves the saved working');
+    check(serialize([$s,$ops,$root])===$before,'Saving the P&L working never alters operational or financial sources');
+}finally{if(is_file($dir))unlink($dir);if(is_file($dir.'.lock'))unlink($dir.'.lock');}
+echo "PASS shipment P&L working: paid freight, missing fumigation/phyto/bags, additional deductions and separate versioned saves\n";
+
+if(in_array('--fixture',$argv??[],true)){
+    $file=$argv[array_search('--fixture',$argv)+1];
+    $fixture=json_decode((string)file_get_contents($file),true,512,JSON_THROW_ON_ERROR);
+    $fixture['shipmentWorking']=['source'=>$pnl,'saved'=>null,'canWrite'=>true];
+    file_put_contents($file,json_encode($fixture,JSON_THROW_ON_ERROR));
+}

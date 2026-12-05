@@ -11,4 +11,36 @@ const fellowFixture=path.join(dir,'fellow-arp.json'),fellowRun=spawnSync('php',[
 await open('shipment');await page.locator('#brShipment').selectOption('LOT1');await page.waitForFunction(()=>!document.getElementById('brPrint').disabled);assert.match(await page.locator('#brOutput').innerText(),/601,000.00/);assert.equal(await page.locator('.statement thead th').allTextContents().then(x=>x.join('|')),'Description|USD|Total PKR|PKR / MT');await page.locator('#brGoods').uncheck();await page.getByRole('heading',{name:'Balance before cost of goods',exact:true}).waitFor();assert.equal(await page.locator('#brCostingWrap').isVisible(),false);assert.match(await page.locator('#brOutput').innerText(),/2,126,000.00/);await page.locator('#brGoods').check();await page.getByRole('heading',{name:'Shipment profit / loss',exact:true}).waitFor();await page.screenshot({path:'tmp/qa/business-reports/shipment-desktop.png',fullPage:true});
 for(const width of [1440,800,390]){await page.setViewportSize({width,height:900});assert((await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth))<=2,'Page overflow at '+width);assert(await page.locator('.statement td.number').evaluateAll(cells=>cells.every(cell=>cell.scrollWidth<=cell.clientWidth+1)),'Amount columns overlap at '+width);}await page.screenshot({path:'tmp/qa/business-reports/shipment-mobile.png',fullPage:true});await page.emulateMedia({media:'print'});assert.equal(await page.locator('#brControls').isVisible(),false);assert.equal(await page.locator('.statement').isVisible(),true);await page.pdf({path:'tmp/qa/business-reports/shipment.pdf',preferCSSPageSize:true});await page.emulateMedia({media:'screen'});
 fail=true;await page.locator('#brRefresh').click();await page.getByText('Fixture source unavailable',{exact:true}).waitFor();assert.equal(await page.locator('#brPrint').isDisabled(),true);assert.equal(await page.locator('#brCSV').isDisabled(),true);assert.equal(await page.locator('#brOutput').innerText(),'');fail=false;delay=150;await page.locator('#brRefresh').click();await page.locator('#brGoods').uncheck();await page.getByRole('heading',{name:'Balance before cost of goods',exact:true}).waitFor();assert.equal(await page.locator('#brPrint').isDisabled(),false);assert(requests.every(x=>x==='GET'));assert.deepEqual(errors,[]);console.log('PASS real Chromium reports: group output, both shipment modes, 4 columns, mobile, print, CSV basis, stale-request/error recovery and GET-only reads');
+await page.addScriptTag({path:'accounts/shipment-pnl-working.js'});
+await page.evaluate(({working,statement})=>{
+ window.workingSaveRequests=0;
+ window.fetch=async (_url,options)=>{
+  if(options.method!=='POST')throw Error('Unexpected request in P&L edit');
+  const body=JSON.parse(options.body);window.workingSaveRequests++;
+  return {ok:true,json:async()=>({ok:true,working:{...working,saved:{version:1,fingerprint:working.source.fingerprint,savedBy:'Fixture',rows:body.rows}}})};
+ };
+ window.print=()=>{window.workingPrintText=document.getElementById('ttShipmentPnlPrint').innerText;};
+ window.TT_SHIPMENT_PNL.mount(document.getElementById('brOutput'),{working,statement,query:'report=shipment&shipment=LOT1',csrf:'fixture'});
+},{working:data.shipmentWorking,statement:data.shipment.statement});
+const working=page.locator('.pnlWorking');
+await working.getByRole('button',{name:'Prepare working'}).click();
+await working.getByRole('button',{name:'+ Add expense',exact:true}).click();
+const added=working.locator('tr').last();
+await added.getByRole('textbox',{name:'Expense or income heading'}).fill('Manual phyto fee');
+await added.getByRole('spinbutton',{name:'PKR amount',exact:true}).fill('4000');
+await added.getByRole('combobox',{name:'Review status'}).selectOption('CHECKED');
+assert.equal(await added.getByRole('button',{name:'Deduct amount'}).getAttribute('aria-pressed'),'true');
+await added.getByRole('button',{name:'Add amount'}).click();
+assert.equal(await added.getByRole('button',{name:'Add amount'}).getAttribute('aria-pressed'),'true');
+await added.getByRole('button',{name:'Deduct amount'}).click();
+assert.equal(await page.evaluate(()=>window.workingSaveRequests),0,'Typing and sign changes must not save');
+await working.getByRole('button',{name:'Save P&L working',exact:true}).click();
+await working.getByText('P&L working saved.',{exact:true}).waitFor();
+assert.equal(await page.evaluate(()=>window.workingSaveRequests),1);
+assert.equal(await page.evaluate(()=>window.TT_SHIPMENT_PNL.print()),true);
+const printText=await page.evaluate(()=>window.workingPrintText);
+assert.match(printText,/Manual phyto fee/);
+assert.match(printText,/Phytosanitary certificate · Review required/);
+assert.doesNotMatch(printText,/Linked bill or amount required|Source report|Posted bill/);
+console.log('PASS editable shipment working, add/deduct controls, one explicit save, and headings-only print');
 }finally{await browser?.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exit(1)});
