@@ -51,7 +51,7 @@ try {
             }
         }
         $payload=far_payload($s,$e,$director);$requested=(string)($_GET['assetId']??'');
-        if($requested!==''){$a=$s['managedAssets'][$requested]??null;if(!is_array($a)||$a['entity']!==$e||!far_visible($a,$director))far_out(['ok'=>false,'error'=>'Asset was not found.'],404);$payload['asset']=far_view($a,$director);}
+        if($requested!==''){$a=$s['managedAssets'][$requested]??null;if(!is_array($a)||$a['entity']!==$e||!far_visible($a,$director))far_out(['ok'=>false,'error'=>'Asset was not found.'],404);$payload['asset']=far_view($a,$director,(array)($s['journals']??[]));}
         $payload['banks']=far_banks($s,$e);$payload['result']=$result;
         foreach(['Create','Edit','Delete'] as $right)$payload['can'.$right]=far_permission($u,$module,$right)&&($director||tt_user_can_access_entity($u,$e,$right));
         $payload['journals']=array_values(array_map(static fn($id)=>array_replace($s['journals'][$id],['canEdit'=>false]),array_filter((array)($result['journalIds']??[]),static fn($id)=>isset($s['journals'][$id]))));

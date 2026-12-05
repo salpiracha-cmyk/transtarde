@@ -33,6 +33,12 @@ $snapshot=$s;far_location_action($s,['kind'=>'countries','operation'=>'delete','
 $company=$base;$company['assetTag']='CO-001';$company['ownerType']='COMPANY';$company['accountingMode']='NEW_PURCHASE';$company['purchaseDate']='2026-07-01';$company['paymentPattern']='FLEXIBLE';$company['payments']=[];
 $r=far_register($s,'TTI',$company,$u);$companyAsset=$s['managedAssets'][$r['postId']];$purchase=$s['journals'][$companyAsset['purchaseJournalId']];check($purchase['lines'][0]['account']==='1550'&&$purchase['lines'][1]['account']==='2140','New company property records asset and payable once');
 $payment=['instalmentNo'=>'1','date'=>'2026-07-01','amount'=>100,'cashAmount'=>100,'bankAmount'=>0];far_payment($s,$companyAsset,$payment,$u);$last=end($s['journals']);check($last['lines'][0]['account']==='2140','Company instalments reduce liability, not repeat cost');
+$originalId=$last['id'];$s['journals'][$originalId]['amendedByPostId']='CORR';
+$s['journals']['CORR']=array_replace($last,['id'=>'CORR','date'=>'2026-07-03','meta'=>['amendmentOfPostId'=>$originalId]]);
+$assetView=far_view($companyAsset,true,$s['journals']);
+$effectivePayment=reset($assetView['payments']);
+check($effectivePayment['date']==='2026-07-03'&&$effectivePayment['journalId']===$originalId,
+    'Asset history follows the corrected payment date without adding a second instalment or changing its original reference');
 echo "Asset registry cutoff, privacy, schedule, split, ownership, country/city history and balanced journals passed\n";
 
 $vehicle=far_vehicle_identity($s,'TTI',['name'=>'Company Corolla','registrationNo'=>'ABC-123'],$u);

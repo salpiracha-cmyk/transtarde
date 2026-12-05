@@ -30,8 +30,10 @@ function reviewRows(rows,reviews={}){
 }
 function reviewControl(row){
  const r=row.cashflowReview||{};
- return '<details class="cashReview"><summary>Review / edit</summary>'+
-  '<label>Amount to use ('+esc(row.currency)+')<input type="number" step="0.01" data-cash-amount value="'+esc(r.amount??'')+'" placeholder="Use suggestion"></label>'+
+ const bags=row.sourceKind==='BAGS'&&row.quantity>0;
+ return '<details class="cashReview" '+(bags&&row.reviewRequired?'open':'')+'><summary>'+(row.reviewRequired?'Review required':'Review / edit')+'</summary>'+
+  (bags?'<label>Gross price per bag ('+esc(row.currency)+') · '+rateText(row.quantity)+' unbilled bags<input type="number" step="any" min="0.000001" data-cash-bag-rate value="'+esc(r.bagRate??'')+'" placeholder="Enter price per bag"></label>':'')+
+  '<label>Amount to use ('+esc(row.currency)+')<input type="number" step="0.01" data-cash-amount value="'+esc(r.bagRate?'':r.amount??'')+'" placeholder="Use suggestion"></label>'+
   '<label>Reason for override<input type="text" maxlength="500" data-cash-reason value="'+esc(r.reason??'')+'"></label>'+
   '<label>Expected date<input type="date" data-cash-due value="'+esc(r.due??'')+'"></label>'+
   '<label><input type="checkbox" data-cash-accept '+(r.accepted?'checked':'')+'> Use suggestion</label></details>';

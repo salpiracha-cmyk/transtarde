@@ -25,9 +25,11 @@ function sheetCollect(){const original=new Map(data.source.rows.map(row=>[row.id
  $('gmEditor').querySelectorAll('[data-cash-row]').forEach(el=>{
   const row=original.get(el.dataset.cashRow),input=el.querySelector('[data-cash-amount]');
   if(!row?.reviewStamp||!input)return;
-  const accepted=el.querySelector('[data-cash-accept]').checked,amount=accepted?'':input.value;
+  const accepted=el.querySelector('[data-cash-accept]').checked;
+  const bagRate=accepted?'':el.querySelector('[data-cash-bag-rate]')?.value||'';
+  const amount=accepted?'':bagRate!==''?-window.TT_CASHFLOW_PRESENTATION.round(Number(bagRate)*row.quantity):input.value;
   const due=el.querySelector('[data-cash-due]').value,reason=el.querySelector('[data-cash-reason]').value;
-  if(accepted||amount!==''||due!=='')reviews[row.id]={stamp:row.reviewStamp,accepted,amount,due,reason};
+  if(accepted||amount!==''||due!=='')reviews[row.id]={stamp:row.reviewStamp,accepted,amount,due,reason,...(bagRate!==''?{bagRate}:{})};
  });
  sheetDrafts.daily.data.cashflowReview=reviews;
  $('gmEditor').querySelectorAll('[data-cash-rate]').forEach(el=>{sheetDrafts.header.data.rates[el.dataset.cashRate]=el.value;});for(const n of ['header','daily','adjustments']){section=n;draft=sheetDrafts[n];collect();}sheetDrafts.header.data.stockPrices=Object.fromEntries(Array.from($('gmEditor').querySelectorAll('[data-stock-price]'),el=>[el.dataset.stockPrice,el.value]));section='daily';draft=sheetDrafts.daily;}
@@ -43,8 +45,12 @@ function drawCashSheet(){
  $('gmAdd').onclick=()=>{sheetCollect();sheetDrafts.adjustments.rows.push({id:'MANUAL-'+key(),label:'',type:'ADJUSTMENT',entity:'GROUP',currency:'PKR',amount:'',source:'Manual entry',basis:'User valuation / adjustment'});drawCashSheet();dirty=true;};
  $('gmEditor').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{sheetCollect();sheetDrafts.adjustments.rows.splice(Number(b.dataset.remove),1);drawCashSheet();dirty=true;});
  const sheetChanged=e=>{
- if(e.target.matches('[data-cash-accept]')&&e.target.checked)e.target.closest('[data-cash-row]').querySelector('[data-cash-amount]').value='';
- if(e.target.matches('[data-cash-amount]'))e.target.closest('[data-cash-row]').querySelector('[data-cash-accept]').checked=false;
+ const cashRow=e.target.closest('[data-cash-row]');
+ if(e.target.matches('[data-cash-accept]')&&e.target.checked)cashRow.querySelectorAll('[data-cash-amount],[data-cash-bag-rate]').forEach(field=>{field.value='';});
+ if(e.target.matches('[data-cash-amount],[data-cash-bag-rate]')){
+  cashRow.querySelector('[data-cash-accept]').checked=false;
+  cashRow.querySelectorAll('[data-cash-amount],[data-cash-bag-rate]').forEach(field=>{if(field!==e.target)field.value='';});
+ }
  if(e.target.matches('[data-cash-rate]')){$('gmEditor').querySelectorAll('[data-cash-rate]').forEach(el=>{if(el.dataset.cashRate===e.target.dataset.cashRate)el.value=e.target.value;});}dirty=true;sheetTotal();};$('gmEditor').oninput=sheetChanged;$('gmEditor').onchange=sheetChanged;$('gmSave').disabled=!data.canWrite;$('gmSave').onclick=saveCashSheet;sheetTotal();window.TT_FORM_VIEWPORT?.open($('gmEditor'));
 }
 function cashSheetRows(){return window.TT_CASHFLOW_PRESENTATION.reviewRows(data.source.rows,sheetDrafts.daily.data.cashflowReview);}

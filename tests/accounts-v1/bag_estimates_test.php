@@ -16,7 +16,14 @@ be_check($before===[$bs,$bv],'no book or operational mutation');
 be_check(bag_estimates_rows($bs,'2026-09-14',$bv)['rows']===[],'orders and future deliveries are not actual quantities');
 $bs['bagSupplierBills']['BILLED']['bags']=400;be_check(count(bag_estimates_rows($bs,'2026-09-30',$bv)['rows'])===1,'actual bill automatically retires received estimate');
 $bs['bagSupplierBills']['BILLED']['status']='Cancelled';be_check(bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][0]['quantity']===400.,'cancelled actual bill restores estimate');
-$bs['bagSupplierBills']['OLD50']['packingSize']='25 kg';$missing=bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][1];be_check($missing['amount']===null&&$missing['excluded'],'missing comparable is held, never treated as zero');
+$bs['bagPurchaseOrders']['P1']['lines'][1]['brand']='GHAZAL';
+$bs['bagSupplierBills']['OLD50']['brand']='MEGA';
+$missing=bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][1];
+be_check($missing['amount']===null&&!$missing['excluded']&&$missing['reviewRequired']&&str_contains($missing['label'],'GHAZAL'),
+    'another brand never supplies the rate and the unpriced receipt remains visible for review');
+require_once __DIR__.'/../../api/group_management_core.php';
+$reviewed=gm_cashflow_review([$missing],[$missing['id']=>['stamp'=>gm_cashflow_stamp($missing),'bagRate'=>72.5]],true);
+be_check($reviewed['rows'][0]['amount']===-21750.,'entered gross price is multiplied by the unbilled receipt count on the server');
 $bv['tt33bagreceipts'][]=$bv['tt33bagreceipts'][0];be_check(bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][0]['quantity']===400.,'duplicate receipt ID not counted twice');
 $bv['tt33bagreceipts']=[];$r=bag_estimates_rows($bs,'2026-09-30',$bv);be_check(!$r['rows']&&count($r['warnings'])>0,'undated snapshot received quantity never backdated');
 echo "PASS automatic bag estimates: actual dated receipts, packing-specific history, partial bills, cancellation, no guessed WHT, missing-evidence holds and immutable sources\n";
