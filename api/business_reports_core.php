@@ -77,13 +77,23 @@ function br_loading_documents(array $lot, array $operationValues, string $date):
             'documentGrossKg'=>$positive($actual['grossKg'] ?? null),'inExports'=>true];
     }
     $ownWeights = [];
+    $readyNative = [];
+    $allNativeAllocationsReady = true;
     foreach (gd_rows($operationValues,'tt30ship') as $load) {
         if (!se_active($load) || ($load['_ttShipmentId'] ?? $load['shipmentId'] ?? '') !== $lot['id']) continue;
+        $readyAllocation = [];
+        $closed = ($load['status'] ?? '') === 'Completed' && $dateThrough($load['completedAt'] ?? '');
         foreach ((array)($load['containers'] ?? []) as $loaded) {
             if (!is_array($loaded) || !$dateThrough($loaded['date'] ?? '')) continue;
             $id = $number($loaded);
             if ($id === '') continue;
             $weight = $positive($loaded['weight'] ?? null);
+            $ready = $loaded['loadingComplete'] ?? ($closed || (!empty($loaded['seal'])
+                && !empty($loaded['truck']) && (float)($loaded['bags'] ?? 0)>0));
+            if ($weight !== null && $ready === true) {
+                $readyAllocation[$id] = true;
+                $readyNative[$id] = true;
+            }
             if (!isset($containers[$id])) $containers[$id] = ['container'=>$id,
                 'location'=>(string)($load['millName'] ?? $load['mill'] ?? ''),'weighbridgeKg'=>null,
                 'stockOutKg'=>null,'documentNetKg'=>null,'documentGrossKg'=>null,'inExports'=>false];
@@ -93,6 +103,8 @@ function br_loading_documents(array $lot, array $operationValues, string $date):
             $ownWeights[$id][$sourceKey] = ['stockOutKg'=>$weight,
                 'weighbridgeKg'=>$positive($loaded['weighbridgeKg'] ?? null) ?? $weight];
         }
+        $assigned = (int)($load['totalContainers'] ?? 0);
+        if ($assigned>0 && count($readyAllocation)!==$assigned) $allNativeAllocationsReady = false;
     }
     foreach ($ownWeights as $id=>$weights) {
         $containers[$id]['stockOutKg'] = br_sum($weights,'stockOutKg');
@@ -102,7 +114,9 @@ function br_loading_documents(array $lot, array $operationValues, string $date):
     $draft = !empty($bl['draftSaved']) && $dateThrough($bl['draftSavedAt'] ?? '');
     $final = !empty($bl['finalized']) && trim((string)($bl['blNo'] ?? '')) !== ''
         && $dateThrough($bl['finalDocument']['uploadedAt'] ?? $bl['onBoardDate'] ?? '');
-    $loaded = !empty($lot['millLoadingCompleted']) && $dateThrough($lot['loadingCompletedAt'] ?? '');
+    $plannedContainers = (int)($lot['containers'] ?? 0);
+    $nativeComplete = $plannedContainers>0 && $allNativeAllocationsReady && count($readyNative)===$plannedContainers;
+    $loaded = $nativeComplete || (!empty($lot['millLoadingCompleted']) && $dateThrough($lot['loadingCompletedAt'] ?? ''));
     return ['rows'=>array_values($containers),'loadingComplete'=>$loaded,'draftSaved'=>$draft,
         'blFinalized'=>$final,'blNumber'=>$final?(string)$bl['blNo']:''];
 }
