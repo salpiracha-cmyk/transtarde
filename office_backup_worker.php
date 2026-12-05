@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 
 // Deployment alone does not switch existing installations. Enable only after
 // the CLI worker has been scheduled and observed running on the hosting account.
@@ -44,16 +45,22 @@ function tt_office_worker_tick(string $password, int $seconds = 40): bool {
             try {
                 $m = tt_office_job_read();
                 if (($m['state'] ?? '') !== 'preparing' || empty($m['worker'])) continue;
-                if (($m['stage'] ?? '') === 'queued') {
-                    $m = tt_office_job_generate($m, $password);
-                }
                 while (($m['state'] ?? '') === 'preparing' && microtime(true) < $deadline) {
-                    if (($m['stage'] ?? '') === 'building') $m = tt_office_job_build_step($m, $password, 4194304);
-                    elseif (($m['stage'] ?? '') === 'verifying') $m = tt_office_job_verify_step($m, $password, 8);
-                    else break;
-                    // Deliberately yield between batches. This is a workload
-                    // reduction, not a promise of an absolute hosting I/O cap.
-                    usleep(2000000);
+                    // A report already in progress gets this time slice. The next
+                    // worker tick resumes from the saved cursor.
+                    $capacity = tt_report_workload_lock();
+                    if (!$capacity) return true;
+                    try {
+                        $m = match ($m['stage'] ?? '') {
+                            'queued' => tt_office_job_generate($m, $password),
+                            'building' => tt_office_job_build_step($m, $password, 4194304),
+                            'verifying' => tt_office_job_verify_step($m, $password, 8),
+                            default => throw new RuntimeException('Unexpected office backup stage.'),
+                        };
+                    } finally {
+                        fclose($capacity);
+                    }
+                    if (($m['state'] ?? '') === 'preparing') usleep(2000000);
                 }
                 if (microtime(true) >= $deadline) break;
             } finally { flock($job, LOCK_UN); fclose($job); }

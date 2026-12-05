@@ -2,7 +2,7 @@
   'use strict';
   if (window.TT_SHARED_READS) return;
   const pending = new Map(), nativeFetch = window.fetch.bind(window);
-  const routes = new Set(['accounts_dashboard.php','journal_vouchers.php','accounts_ledger_browser.php','business_reports.php','export_receipts.php','tg_export_accounts_receipts.php','masters.php','mill_versions.php']);
+  const routes = new Set(['accounts_dashboard.php','journal_vouchers.php','accounts_ledger_browser.php','business_reports.php','export_receipts.php','tg_export_accounts_receipts.php','masters.php','mill_versions.php','operations.mysql.php','rice_ledger.php','directors_trading.php','group_management.php','local_sales_payments.php']);
   const invalidate = () => pending.clear();
   window.TT_SHARED_READS = {invalidate};
   window.fetch = (input, options = {}) => {

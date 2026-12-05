@@ -21,6 +21,17 @@ $one=$view['rows'][0];$two=$view['rows'][1];verify($one['countedSeparately']&&!$
 $report=br_arp($books,$ops,$root,'2026-10-29',['USD'=>280,'AED'=>76]);close_to($report['totals']['contractedMT'],450.4,'Actual ARP sales total');close_to($report['totals']['exportContractedMT'],350.4,'Export subtotal retained');close_to($report['totals']['fellowContractedMT'],100,'Additional fellow subtotal');close_to($report['totals']['pendingMT'],350,'Combined remaining sales');verify(count($report['fellowSales'])===2,'ARP includes fellow sale and linked margin detail');
 foreach([99500,100000,100850]as$kg){$loadedOps=$ops;$loads=json_decode($loadedOps['values']['tt35exportersale'],true);$loads[0]['containers'][0]['net']=$kg;$loadedOps['values']['tt35exportersale']=json_encode($loads);$g=gd_sources($books,$loadedOps,'2026-10-29',false);$sale=array_values(array_filter($g['salesContracts'],static fn($r)=>isset($r['exporterDealId'])))[0];verify($sale['closed']&&$sale['loadedKnown']&&$sale['outstandingMT']===0.,'Fellow exact/over/500 kg short deliveries complete with actual weights intact');close_to($sale['loadedMT'],$kg/1000,'Preserve actual delivered weight');}
 $legacy=$books;$legacy['exporterDeals']['F2-SODA']['contractRef']='';$legacy['exporterDeals']['F2-SODA']['loadings']=[['date'=>'2026-09-12','quantityMT'=>10,'sourceSnapshot'=>['contract'=>'EXPORT-A']]];$legacyView=br_fellow_sales($legacy,$source,'2026-10-29');close_to(array_sum(array_column($legacyView['sales'],'contractedMT')),450.4,'Legacy saved invoice links also prevent duplicate export sales');
+$open=$ops;
+$open['values']['tt40exinstructions']=[['id'=>'OUT-1','entity'=>'TTI','date'=>'2026-10-20','totalContainers'=>3]];
+$open['values']['tt35exload']=[
+    ['id'=>'OUT-C1','instructionId'=>'OUT-1','date'=>'2026-10-21','kg'=>25000],
+    ['id'=>'OUT-FUTURE','instructionId'=>'OUT-1','date'=>'2026-11-01','kg'=>25000],
+    ['id'=>'OUT-CANCELLED','instructionId'=>'OUT-1','date'=>'2026-10-21','status'=>'Cancelled','kg'=>25000],
+    ['id'=>'OUT-OTHER','instructionId'=>'OUT-2','date'=>'2026-10-21','kg'=>25000],
+];
+$openRows=array_column(br_arp($books,$open,$root,'2026-10-29',[])['loading'],null,'id');
+verify(($openRows['tt40exinstructions|OUT-1']['loadedContainers']??null)===1,'ARP loads its date helpers and counts only active containers in the selected instruction and date');
+close_to($openRows['tt40exinstructions|OUT-1']['loadedMT'],25.,'ARP keeps physical loading weight intact');
 verify(serialize([$books,$ops,$root])===$before,'Morning report cannot alter stock, journals, source quantities or party balances');
 echo "PASS ARP 500 kg inclusive completion, closed documents, fellow sales and margin deduplication, allocated purchases/receipt attribution, raw recovery and immutable financial sources\n";
 

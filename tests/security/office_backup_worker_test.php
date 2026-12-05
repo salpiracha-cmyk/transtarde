@@ -22,6 +22,14 @@ try{
     tt_office_job_write($m);file_put_contents($dir.'/transfer.zip','previous verified archive');
     $before=file_get_contents($dir.'/build-plan.json');
     $lock=tt_backup_work_lock();check_worker(!tt_office_worker_tick($password,1),'Global lock prevents overlap');flock($lock,LOCK_UN);fclose($lock);
+    tt_office_worker_control(['enabled'=>true,'heartbeatAt'=>0]);
+    $report=tt_report_workload_lock();
+    check_worker(is_resource($report),'Heavy report claims workload');
+    check_worker(tt_report_workload_lock()===null,'Two heavy reports cannot overlap');
+    check_worker(tt_office_worker_tick($password,1),'Worker remains healthy when yielding to a report');
+    check_worker(tt_office_worker_control()['heartbeatAt']>=time()-2,'Worker heartbeat stays fresh when busy');
+    check_worker(file_get_contents($dir.'/build-plan.json')===$before,'Worker leaves the archive cursor untouched while a report runs');
+    fclose($report);
     $job=tt_office_job_lock(LOCK_EX);
     for($i=0;$i<100;$i++){
         $status=tt_office_job_public(tt_office_job_read());

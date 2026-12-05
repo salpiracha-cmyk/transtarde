@@ -12,7 +12,7 @@
     document.body.appendChild(host);host.querySelector('[data-close]').onclick=()=>host.remove();const root=host.querySelector('.tt-window-body');
     const fail=e=>{window.TT_ACCOUNTS_NOTICE?.error(e.message);const box=root.querySelector('[data-error]');if(box)box.textContent=e.message;else root.textContent=e.message;};
     try{
-      const d=await json('../api/journal_vouchers.php?entity='+encodeURIComponent(company));if(!host.isConnected||company!==entity())return host.remove();
+      const d=await json('../api/journal_vouchers.php?scope=opening&entity='+encodeURIComponent(company));if(!host.isConnected||company!==entity())return host.remove();
       const o=d.opening;if(!o?.allowed)throw Error('Opening corrections require Super Admin or authorised Directors access.');
       const records=(o.entries||[]).filter(j=>j.status==='Posted'&&!j.reversalOf&&!j.openingReversalId&&!j.amendedByPostId&&!j.reversedByPostId&&!j.meta?.deletedFromBooks&&j.lines?.length===2&&j.lines.some(l=>l.account==='3400')&&j.lines.some(l=>heads.includes(l.account)));
       const line=j=>j.lines.find(l=>heads.includes(l.account));

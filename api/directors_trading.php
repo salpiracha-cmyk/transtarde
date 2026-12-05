@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__).'/report_workload.php';
 require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/directors_trading_core.php';
 require_once __DIR__.'/bag_arrangement_core.php';
@@ -39,6 +40,7 @@ try {
     if($write&&!tt_verify_csrf((string)($b['csrf']??'')))dt_out(['ok'=>false,'error'=>'Session expired. Reopen this form.'],419);
     if($write&&$action==='post_local_cost')dt_out(['ok'=>true,'reportOnly'=>true,'message'=>'Costing is reporting only. No posting is required.']);
     $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d');$asOf=gm_date($b['asOf']??$_GET['asOf']??$today);if($write&&$asOf>$today)throw new DomainException('Posting/report date cannot be in the future.');
+    if(!$write){tt_release_read_session();tt_require_report_capacity();}
     tt_ensure_data_dir();$file=TT_DATA_DIR.'/accounts.json';if(!is_file($file))throw new RuntimeException('Accounts must be initialized first.');$h=fopen($file,$mutate?'r+':'rb');if(!$h||!flock($h,$mutate?LOCK_EX:LOCK_SH))throw new RuntimeException('Storage unavailable.');
     try {
         $s=json_decode((string)stream_get_contents($h),true,512,JSON_THROW_ON_ERROR);if(!is_array($s))throw new RuntimeException('Accounts storage is invalid.');if(!$write&&!$costOnly&&!$loadingOnly&&!$millOnly&&str_starts_with((string)($_GET['view']??''),'cost_report:')){
