@@ -30,7 +30,7 @@ function bor_original_dates(array $orders,array $exports,string $entity):array {
     }
     foreach($orders as &$po){if(!is_array($po)||($po['entity']??'TTI')!==$entity)continue;$key=(string)($po['poNo']??'').'|'.strtolower(trim((string)($po['supplier']??'')));if(isset($dates[$key]))$po['originalIssuedAt']=$dates[$key];}unset($po);return $orders;
 }
-function bor_report(array $orders,array $millOrders,array $receipts,string $entity,array $filters,array $dispositions=[]):array {
+function bor_report(array $orders,array $millOrders,array $receipts,string $entity,array $filters,array $dispositions=[],array $outside=[]):array {
     $from=$filters['from'];$to=$filters['to'];$basis=$filters['basis']??'activity';$rows=[];$warnings=[];$totals=[];
     $inside=static fn($date)=>$date!==''&&$date>=$from&&$date<=$to;
     $normal=static fn($value)=>strtolower(trim((string)$value));
@@ -57,8 +57,8 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
             $row=['poNo'=>(string)($po['poNo']??''),'lineKey'=>(string)($line['lineKey']??''),'orderDate'=>bor_issue_date($po['originalIssuedAt']??$po['issuedAt']??''),'supplier'=>(string)($po['supplier']??''),'brand'=>(string)($line['brand']??''),'bagType'=>(string)($line['bagType']??''),'packingSize'=>(string)($line['packingSize']??''),'shipment'=>(string)(($po['contractRef']??'')?:($po['shipmentRef']??''))];
             foreach(['supplier','brand','bagType','packingSize'] as $field)if(($filters[$field]??'')!==''&&$normal($row[$field])!==$normal($filters[$field]))continue 2;
             if(($filters['q']??'')!==''&&!str_contains($normal($row['poNo'].' '.$row['shipment']),$normal($filters['q'])))continue;
-            $ordered=max(0,(float)($line['orderedQty']??0));$datedAll=0.0;$periodReceived=0.0;$throughEnd=0.0;$undatedEvents=0.0;$seenBagIds=[];
-            $returnedCurrent=0.0;$returnedThroughEnd=0.0;$returnedInPeriod=0.0;$quarantinedCurrent=0.0;
+            $ordered=max(0,(float)($line['orderedQty']??0));$datedAll=0.0;$periodReceived=0.0;$throughEnd=0.0;$beforePeriod=0.0;$undatedEvents=0.0;$seenBagIds=[];
+            $returnedCurrent=0.0;$returnedThroughEnd=0.0;$returnedInPeriod=0.0;$returnedBefore=0.0;$quarantinedCurrent=0.0;
             foreach($lineIndex[$row['poNo'].'|'.$row['lineKey']]??[] as $mill){
                 $bagId=(string)($mill['id']??'');if(isset($seenBagIds[$bagId])){$warnings['duplicate-bag']='Duplicate Mill bag-order IDs require source review.';continue;}$seenBagIds[$bagId]=true;
                 foreach($receiptIndex[$bagId]??[] as $receipt){
@@ -66,15 +66,32 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
                     if(!empty($receipt['bagReceiptVersion'])){
                         $position=br_position($receipt,$dispositions);$cutoff=br_position($receipt,$dispositions,$to);
                         $returnedCurrent+=$position['returnedQty'];$returnedThroughEnd+=$cutoff['returnedQty'];$quarantinedCurrent+=$position['quarantinedQty'];
-                        foreach($position['events'] as $event)if($event['action']==='return_supplier'&&$inside($event['date']))$returnedInPeriod+=$event['qty'];
+                        foreach($position['events'] as $event)if($event['action']==='return_supplier'){
+                            if($inside($event['date']))$returnedInPeriod+=$event['qty'];
+                            elseif($event['date']<$from)$returnedBefore+=$event['qty'];
+                        }
                     }
-                    if($date===''){$undatedEvents+=$qty;continue;}$datedAll+=$qty;if($inside($date))$periodReceived+=$qty;if($date<=$to)$throughEnd+=$qty;
+                    if($date===''){$undatedEvents+=$qty;continue;}$datedAll+=$qty;if($inside($date))$periodReceived+=$qty;if($date<=$to)$throughEnd+=$qty;if($date<$from)$beforePeriod+=$qty;
                 }
             }
             $snapshot=max(0,(float)($line['receivedQty']??0));
             foreach($lineIndex[$row['poNo'].'|'.$row['lineKey']]??[] as $mill)$snapshot=max($snapshot,(float)($mill['received']??0));
             $grossCurrent=max($snapshot,$datedAll+$undatedEvents);$undated=max($undatedEvents,$grossCurrent-$datedAll);$currentReceived=$grossCurrent-$returnedCurrent;
             if($currentReceived<0||$returnedThroughEnd>$throughEnd)throw new DomainException('Supplier returns exceed the linked physical receipt evidence.');
+            $loading=$outside[$row['poNo'].'|'.$row['lineKey']]??[];
+            if($loading){
+                require_once __DIR__.'/outside_bag_receipts_core.php';
+                $loadedAll=obr_count($loading,'9999-12-31');$loadedTo=obr_count($loading,$to);
+                $loadedBefore=obr_count(array_filter($loading,static fn($item)=>$item['date']<$from),$to);
+                $autoCurrent=max(0,min($ordered,$loadedAll)-$currentReceived);
+                $autoTo=max(0,min($ordered,$loadedTo)-($throughEnd-$returnedThroughEnd+$undated));
+                $autoBefore=max(0,min($ordered,$loadedBefore)-($beforePeriod-$returnedBefore+$undated));
+                $periodReceived=max(0,$periodReceived+$autoTo-$autoBefore);
+                $throughEnd+=$autoTo;$currentReceived+=$autoCurrent;
+                $row['outsideLoadingReceipts']=array_values(array_filter($loading,static fn($item)=>$item['date']<=$to));
+                $row['outsideAcceptedThroughEnd']=$autoTo;
+                if($loadedAll>$ordered)$warnings[]=$row['poNo'].' / '.$row['lineKey'].' · outside loading exceeds the issued bag quantity. Review the excess.';
+            }
             $orderInPeriod=$inside($row['orderDate']);
             if($row['orderDate']==='')$warnings['order-date']='Some orders have no valid issue date; they cannot be assigned to an order month.';
             if($basis==='orders'&&!$orderInPeriod)continue;

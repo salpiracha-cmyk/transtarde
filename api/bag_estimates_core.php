@@ -6,8 +6,10 @@ require_once __DIR__.'/bag_order_report_core.php';
 function bag_estimates_rows(array $state,string $date,array $values=[]):array {
     $read=static function(string $key)use($values):array{$v=$values[$key]??[];if(is_string($v))$v=json_decode($v,true,512,JSON_THROW_ON_ERROR);if(!is_array($v))throw new DomainException('Invalid bag receipt source.');return $v;};
     $orders=(array)($state['bagPurchaseOrders']??[]);$mill=$read('tt30bags');$receipts=$read('tt33bagreceipts');$events=$read('tt41bagtransfers');$root=$read('transtrade_export_v3_operational');$out=[];$warnings=[];$sourceWarnings=[];
+    require_once __DIR__.'/outside_bag_receipts_core.php';
+    $outside=obr_receipts($values);
     foreach(['TTI','BRM'] as $entity){
-        $report=bor_report(bor_original_dates($orders,$root,$entity),$mill,$receipts,$entity,['from'=>'1900-01-01','to'=>$date,'basis'=>'all'],(array)($events['receiptDispositions']??[]));
+        $report=bor_report(bor_original_dates($orders,$root,$entity),$mill,$receipts,$entity,['from'=>'1900-01-01','to'=>$date,'basis'=>'all'],(array)($events['receiptDispositions']??[]),$outside['receipts'][$entity]??[]);
         foreach($report['warnings'] as $warning)$warnings[]=$entity.' bags · '.$warning;
         $history=ee_actuals($state,$entity);$actualKeys=array_fill_keys(array_column($history,'key'),true);
         foreach($report['rows'] as $r){
@@ -48,10 +50,16 @@ function bag_estimates_rows(array $state,string $date,array $values=[]):array {
             $label=$r['supplier'].' — '.$r['poNo'].' / '.$r['lineKey'].' · '.trim($r['brand'].' '.$r['packingSize'].' bags');
             $row=['id'=>'AUTO-BAG-'.substr(hash('sha256',$entity.'|'.$sourceKey),0,24),'type'=>'FINANCIAL','entity'=>$entity,'account'=>'2210','party'=>$r['supplier'],'label'=>mb_strcut($label,0,280,'UTF-8'),'currency'=>in_array($currency,['PKR','USD','AED'],true)?$currency:'PKR','originalCurrency'=>$currency,'amount'=>$gross===null?null:-$gross,'originalAmount'=>$gross===null?null:-$gross,'cashflowSection'=>'estimates','source'=>'Received bags awaiting invoice','sourceKind'=>'BAGS','sourceKey'=>$sourceKey,'sourceDate'=>$date,'shipmentId'=>(string)($po['shipmentId']??''),'shipmentRef'=>$r['shipment'],'expenseKind'=>'BAGS','postIds'=>[],'excluded'=>$excluded,'reason'=>$reason,'quantity'=>$quantity,'unitRate'=>$rate,'taxRate'=>$tax,'grossAmount'=>$gross,'whtAmount'=>null,'whtStatus'=>'Confirm applicable WHT; any deduction is already within gross.','rateSource'=>$rateSource,'rateSourceSnapshot'=>$proof,
                 'brand'=>$r['brand'],'estimateStatus'=>'ESTIMATE','reviewRequired'=>$gross===null,
+                'outsideLoadingReceipts'=>$r['outsideLoadingReceipts']??[],'outsideAcceptedQty'=>$r['outsideAcceptedThroughEnd']??0,
                 'basis'=>$reason?:'Dated net receipts less posted billed bags; gross includes WHT, deduction rate unconfirmed.'];
+            if($row['outsideLoadingReceipts']){
+                $mills=array_unique(array_column($row['outsideLoadingReceipts'],'mill'));
+                $row['label'].=' · '.implode(', ',$mills);
+                $row['basis'].=' Outside-mill bag evidence from saved container loading.';
+            }
             $row['sourceFingerprint']=hash('sha256',json_encode([$r,$billed,$line,$proof,$gross],JSON_THROW_ON_ERROR));$out[]=$row;
             if($reason!==''){$warning=$entity.' · '.$label.' — '.$reason;$warnings[]=$warning;$sourceWarnings[$entity.'|'.$sourceKey][]=$warning;}
         }
     }
-    return ['rows'=>$out,'warnings'=>array_values(array_unique($warnings)),'sourceWarnings'=>$sourceWarnings];
+    return ['rows'=>$out,'warnings'=>array_values(array_unique(array_merge($warnings,$outside['warnings']))),'sourceWarnings'=>$sourceWarnings];
 }

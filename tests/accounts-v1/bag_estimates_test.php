@@ -31,3 +31,43 @@ be_check($reviewed['rows'][0]['amount']===-21750.,'entered gross price is multip
 $bv['tt33bagreceipts'][]=$bv['tt33bagreceipts'][0];be_check(bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][0]['quantity']===400.,'duplicate receipt ID not counted twice');
 $bv['tt33bagreceipts']=[];$r=bag_estimates_rows($bs,'2026-09-30',$bv);be_check(!$r['rows']&&count($r['warnings'])>0,'undated snapshot received quantity never backdated');
 echo "PASS automatic bag estimates: actual dated receipts, packing-specific history, partial bills, cancellation, no guessed WHT, missing-evidence holds and immutable sources\n";
+
+$outsideOrder=['poNo'=>'P2','supplier'=>'Example Bags','issuedAt'=>'2026-10-01T10:00:00+05:00',
+    'lines'=>[['brand'=>'GHAZAL','type'=>'Woven','size'=>50,'unit'=>'KG']]];
+$site='Khan Rice Mills, Punjab';
+$cargo=['number'=>'ABCU123456-7','location'=>$site,'brand'=>'GHAZAL','packing'=>'50 KG Woven','bags'=>540,'date'=>'2026-10-03'];
+$lot=['id'=>'OUT','kind'=>'lot','seller'=>'TTI','contractRef'=>'OUT',
+    'loadingPlan'=>['allocations'=>[['name'=>$site,'type'=>'Ex-Mill','packIndex'=>0]]],
+    'millActuals'=>[$cargo],'bl'=>['draftSaved'=>true,'date'=>'2026-10-03','containers'=>[$cargo]]];
+$own=['id'=>'OWN','kind'=>'lot','seller'=>'TTI','contractRef'=>'OUT',
+    'loadingPlan'=>['allocations'=>[['name'=>'TTI Rice Mills','type'=>'Own Mill']]],'millActuals'=>[
+        array_replace($cargo,['number'=>'ABCU123457-8','location'=>'TTI Rice Mills'])]];
+$catalog=[['ref'=>'OUT','seller'=>'TTI','packingUnit'=>'KG','packings'=>[['size'=>50,'brand'=>'GHAZAL']]]];
+$outsideValues=['transtrade_export_v3_operational'=>['contracts'=>$catalog,'shipments'=>[
+    ['id'=>'PROC','seller'=>'TTI','contractRef'=>'OUT','bagOrders'=>[$outsideOrder]],$lot,$own]],
+    'tt30bags'=>[['id'=>31,'poNo'=>'P2','poLineKey'=>'L1','_ttBridge'=>'exports','contractRef'=>'OUT',
+        'brand'=>'GHAZAL','size'=>'50 KG','mill'=>$site,'supplier'=>'Example Bags','received'=>0]],
+    'tt40exinstructions'=>[['id'=>'EXT','_ttBridge'=>'exports','shipmentId'=>'OUT','contractRef'=>'OUT','entity'=>'TTI',
+        'brand'=>'GHAZAL','packing'=>'50 KG Woven','mill'=>$site]],
+    'tt35exload'=>[['instructionId'=>'EXT','container'=>'ABCU1234567','date'=>'2026-10-03','bags'=>540,
+        'serverPosted'=>true,'kg'=>27000]]];
+$outsideBooks=$before[0];
+$outsideBooks['bagPurchaseOrders']=['P2'=>['entity'=>'TTI','poNo'=>'P2','supplier'=>'Example Bags','contractRef'=>'OUT',
+    'issuedAt'=>'2026-10-01','lines'=>[['lineKey'=>'L1','brand'=>'GHAZAL','bagType'=>'Woven','packingSize'=>'50 KG','orderedQty'=>550,'receivedQty'=>0]]]];
+$outsideBooks['bagSupplierBills']['OLD50']['brand']='GHAZAL';
+$accepted=bag_estimates_rows($outsideBooks,'2026-10-03',$outsideValues)['rows'];
+be_check(count($accepted)===1&&$accepted[0]['quantity']===540.&&count($accepted[0]['outsideLoadingReceipts'])===1&&
+    str_contains($accepted[0]['label'],$site),'The same container in the outside-mill feed, Mill actuals and B/L produces one receipt. TTI still needs its own manual receipt.');
+be_check(bag_estimates_rows($outsideBooks,'2026-10-02',$outsideValues)['rows']===[],'Never backdate accepted bags before loading');
+$outsideValues['tt30bags'][0]['received']=200;
+$outsideValues['tt33bagreceipts']=[['id'=>99,'bagId'=>31,'qty'=>200,'date'=>'2026-10-02']];
+$accepted=bag_estimates_rows($outsideBooks,'2026-10-03',$outsideValues)['rows'][0];
+be_check($accepted['quantity']===540.&&$accepted['outsideAcceptedQty']===340.,'Manual receipts overlap the confirmed usage and are counted once');
+$outsideBooks['bagSupplierBills']['OLD50']['poNo']='P2';
+$outsideBooks['bagSupplierBills']['OLD50']['lineKey']='L1';
+$outsideBooks['bagSupplierBills']['OLD50']['sellerInvoiceDate']='2026-10-03';
+$remaining=bag_estimates_rows($outsideBooks,'2026-10-03',$outsideValues)['rows'][0];
+be_check($remaining['quantity']===440.,'A posted invoice replaces only the quantity it covers');
+$outsideValues['tt35exload'][0]['bags']=550;
+$conflicted=obr_receipts($outsideValues);
+be_check(empty($conflicted['receipts'])&&count($conflicted['warnings'])===1,'A conflicting saved bag quantity requires review');

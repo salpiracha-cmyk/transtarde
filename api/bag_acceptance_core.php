@@ -56,8 +56,13 @@ function bqa_current_line(array $line,array $bill):array {
     if(!defined('TT_DATA_DIR'))return $line;
     $env=static fn($key)=>(string)(defined('TT_'.$key)?constant('TT_'.$key):(getenv('TT_'.$key)?:''));$mysql=$env('DB_HOST')!==''&&$env('DB_NAME')!==''&&$env('DB_USER')!=='';
     if(!$mysql&&!is_file(TT_DATA_DIR.'/operations.json'))return $line;
-    static $ops=null;
-    if($ops===null){require_once __DIR__.'/bag_transfers_store.php';$ops=bts_with_sources(false,[],static fn($values,$state,$now)=>['values'=>$values]);}
+    static $ops=null,$outside=null;
+    if($ops===null){
+        require_once __DIR__.'/bag_transfers_store.php';
+        require_once __DIR__.'/outside_bag_receipts_core.php';
+        $ops=bts_with_sources(false,[],static fn($values,$state,$now)=>['values'=>$values],OBR_KEYS);
+        $outside=obr_receipts($ops['values'])['receipts'];
+    }
     require_once __DIR__.'/bag_receipt_quantities.php';
     $decode=static function(string $key)use($ops):array{$v=$ops['values'][$key]??[];if(is_string($v))$v=json_decode($v,true,512,JSON_THROW_ON_ERROR);return is_array($v)?$v:[];};
     require_once __DIR__.'/bag_inventory_core.php';$poSources=bti_po_sources($decode('transtrade_export_v3_operational'));
@@ -106,6 +111,20 @@ function bqa_current_line(array $line,array $bill):array {
         throw new BagReceiptDiscrepancy($error->getMessage(),[$sourceOrders,$sourceReceipts,$sourceDispositions]);
     }
     if($found){$line['keepReceiptOpen']=$keep;$line['receivedQty']=$received;$line['acceptance']=$flags+['receivedWeightKg'=>$measured+.0001>=$received&&$received>0?round($weight,6):null,'weightComplete'=>$measured+.0001>=$received,'receiptEvidence'=>$evidence,'physicalDispositions'=>$dispositionEvidence];}
+    $key=($bill['poNo']??'').'|'.($bill['lineKey']??'');
+    $loaded=$outside[$bill['entity']??''][$key]??[];
+    if($loaded){
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d');
+        $linkedQty=min((int)($line['orderedQty']??0),obr_count($loaded,$today));
+        $manual=(int)($line['receivedQty']??0);
+        if($linkedQty>$manual){
+            $line['receivedQty']=$linkedQty;
+            $line['outsideAcceptedQty']=$linkedQty-$manual;
+            $line['acceptance']['weightComplete']=false;
+            $line['acceptance']['receivedWeightKg']=null;
+        }
+        $line['acceptance']['outsideLoadingEvidence']=$loaded;
+    }
 
     return $line;
 }

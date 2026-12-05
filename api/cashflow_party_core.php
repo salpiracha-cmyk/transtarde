@@ -59,7 +59,13 @@ function cfp_rows(array $source,array $state=[],array $masters=[]):array {
         if($section===''||($section!=='banks'&&$party==='')){$r['excluded']=true;$r['reason']=$section===''?'Outside the bank, customer, advance and supplier cash-flow scope.':'Party identity required; reconcile source before including this balance.';if($section!==''&&abs((float)($r['amount']??0))>.005)$source['warnings'][]=$r['reason'].' · '.implode(', ',(array)$r['postIds']);$out[]=$r;continue;}
         if($code==='1230'&&!empty($r['exporterDealId']))$section='customers';
         if($section==='advances'){$salary=false;foreach((array)$r['postIds'] as $post){$j=$state['journals'][$post]??[];if(str_contains((string)($j['meta']['originalSourceType']??$j['sourceType']??''),'SALARY_ADVANCE')||!empty($j['meta']['salaryMasterId']))$salary=true;foreach((array)($j['lines']??[]) as $line)if(!empty($line['salaryMasterId']))$salary=true;}
-            if(!$salary||($r['amount']!==null&&$r['amount']<0)){$r['excluded']=true;$r['reason']='Outside scheduled staff advances; personal loans and tax/refund controls remain in company ledgers.';$out[]=$r;continue;}}
+            if(!$salary||($r['amount']!==null&&$r['amount']<0)){
+                $r['excluded']=true;$r['reason']='Outside scheduled staff advances; personal loans and tax/refund controls remain in company ledgers.';
+                if(($r['amount']??0)>0&&!preg_match('/\b(?:sales tax|income tax|withholding|gst|tax refund)\b/i',$party)){
+                    $r['partyReviewStamp']=cfp_review_stamp($r);$r['partyReviewWarning']='';
+                }
+                $out[]=$r;continue;
+            }}
         if($section==='banks'){$r['cashflowSection']=$section;$out[]=$r;continue;}
         $key=$r['entity'].'|'.$r['currency'].'|'.$section.'|'.cfp_key($party).(!empty($r['exporterDealId'])?'|SODA|'.$r['exporterDealId']:'');
         if(!isset($groups[$key])){$groups[$key]=$r;$groups[$key]['id']='PARTY-'.substr(hash('sha256',$key),0,24);$groups[$key]['label']=$party.($section==='estimates'?' — Estimated / unbilled':'');$groups[$key]['amount']=0.;$groups[$key]['postIds']=[];$groups[$key]['cashflowSection']=$section;$groups[$key]['sourceAccounts']=[];}

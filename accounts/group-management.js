@@ -37,7 +37,7 @@ function partyReviews(){
  const rows=data.source.rows.filter(r=>r.partyReviewStamp);
  if(!rows.length)return '';
  const options=[['PENDING','Review required'],['RECEIVABLE','Include as receivable'],['SETTLED','Settled / no cash expected']];
- return '<details><summary>Supplier debit balances to review</summary>'+rows.map(row=>{
+ return '<details><summary>Party debit balances to review</summary>'+rows.map(row=>{
   const saved=row.partyCashflowReview||{};
   return '<form data-party-review="'+esc(row.id)+'"><h3>'+esc(row.party)+' · '+esc(row.entity)+' · '+esc(row.currency)+' '+money(row.amount)+'</h3>'+
    '<p>'+esc(row.postIds.join(', '))+'</p><label>Cash Flow treatment<select name="treatment">'+options.map(([value,label])=>
