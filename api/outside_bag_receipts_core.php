@@ -6,6 +6,11 @@ require_once __DIR__.'/shipment_estimates_core.php';
 
 const OBR_KEYS=['tt35exload','tt40exinstructions'];
 
+function obr_company(array $shipment,array $contract):string {
+    $seller=$shipment['seller']??$contract['seller']??'';
+    return $seller==='TG'?($shipment['customs']['exporter']??$contract['customsExporter']??''):$seller;
+}
+
 function obr_packing_kg(string $label):?float {
     if(!preg_match('/^\s*(\d+(?:\.\d+)?)\s*(kg|kgs|kilograms?|lb|lbs|pounds?)\b/i',$label,$m))return null;
     return bti_packing_kg($m[1].' '.$m[2]);
@@ -48,32 +53,41 @@ function obr_loading(array $raw,array $lot,array $contract,array $sites,string $
 function obr_receipts(array $values):array {
     $root=se_rows($values,'transtrade_export_v3_operational');
     $contracts=array_column((array)($root['contracts']??[]),null,'ref');
-    $orders=[];$dates=[];$poSources=bti_po_sources($root);
-    foreach((array)($root['shipments']??[]) as $shipment){
-        if(!se_active($shipment))continue;
-        foreach((array)($shipment['bagOrders']??[]) as $po)if(se_active($po)&&!empty($po['poNo'])){
-            $date=se_day($po['originalIssuedAt']??$po['issuedAt']??'');
-            if($date!=='')$dates[$po['poNo']]=$date;
-        }
+    $shipments=(array)($root['shipments']??[]);$orders=[];$companies=[];$millHandoffs=[];
+    foreach($shipments as $lot){
+        if(($lot['kind']??'')!=='lot'||!se_active($lot))continue;
+        $ref=$lot['contractRef']??'';$entity=obr_company($lot,$contracts[$ref]??[]);
+        if($ref!==''&&in_array($entity,['TTI','BRM'],true))$companies[$ref][$entity]=true;
     }
-    $orderValues=$values;
-    $orderValues['transtrade_export_v3_operational']=$root;
-    foreach(bti_bag_order_catalog($orderValues) as $order){
+    foreach(se_rows($values,'tt30bags') as $order){
         if(($order['_ttBridge']??'')!=='exports'||empty($order['poNo'])||!se_active($order))continue;
-        $line=bqa_mill_line_key($order);
-        $site=(string)($order['mill']??$order['millName']??'');
-        if($line===''||str_ends_with($line,'-MASTER')||$site==='')continue;
-        $key=$order['poNo'].'|'.$line;
-        $sources=array_values(array_filter($poSources[$key]??[],static fn($src)=>
-            se_key($src['supplier'])===se_key((string)($order['supplier']??''))&&
-            ($order['contractRef']??$src['contractRef'])===$src['contractRef']));
-        if(count($sources)!==1||!isset($dates[$order['poNo']]))continue;
-        $source=$sources[0];
-        $kg=obr_packing_kg($source['packingSize']);
-        if($kg===null||$source['brand']===''||!in_array($source['entity'],['TTI','BRM'],true)||
-            ($order['entity']??$source['entity'])!==$source['entity'])continue;
-        $identity=implode('|',[$source['entity'],$source['contractRef'],se_key($site),se_key($source['brand']),$kg]);
-        $orders[$identity][$key]=$dates[$order['poNo']];
+        $name=(string)($order['mill']??$order['millName']??'');
+        if($name==='')continue;
+        $key=implode('|',[$order['poNo'],bqa_mill_line_key($order),$order['contractRef']??'',se_key((string)($order['supplier']??''))]);
+        $millHandoffs[$key][se_key($name)]=$name;
+    }
+    foreach($shipments as $shipment){
+        if(!se_active($shipment)||empty($shipment['contractRef']))continue;
+        $ref=$shipment['contractRef'];$entity=obr_company($shipment,$contracts[$ref]??[]);
+        if($entity===''&&count($companies[$ref]??[])===1)$entity=array_key_first($companies[$ref]);
+        if(!in_array($entity,['TTI','BRM'],true))continue;
+        foreach((array)($shipment['bagOrders']??[]) as $po){
+            if(!se_active($po)||empty($po['poNo'])||empty($po['supplier']))continue;
+            $date=se_day($po['originalIssuedAt']??$po['issuedAt']??'');
+            if($date==='')continue;
+            foreach(array_values((array)($po['lines']??[])) as $i=>$line){
+                $brand=se_key((string)($line['brand']??''));
+                $kg=obr_packing_kg((string)($line['size']??'').' '.($line['unit']??'KG'));
+                if($brand===''||$kg===null)continue;
+                $key=$po['poNo'].'|L'.($i+1);
+                // The issued PO is authoritative. Older orders may only carry the destination in their Mill handoff.
+                $site=se_key((string)($po['deliverTo']??''));
+                $handoff=$millHandoffs[implode('|',[$key,$ref,se_key((string)$po['supplier'])])]??[];
+                if(in_array($site,['','tobeadvisedlater'],true)&&count($handoff)===1)$site=array_key_first($handoff);
+                $identity=implode('|',[$entity,$ref,$site,$brand,$kg]);
+                $orders[$identity][$key]=$date;
+            }
+        }
     }
     $instructions=array_column(se_rows($values,'tt40exinstructions'),null,'id');$external=[];
     foreach(se_rows($values,'tt35exload') as $raw){
@@ -85,13 +99,12 @@ function obr_receipts(array $values):array {
             'packing'=>$instruction['packing']??'','nativeOutside'=>true,'instructionEntity'=>$instruction['entity']??'',
             'instructionContract'=>$instruction['contractRef']??''];
     }
-    $grouped=[];$warnings=[];
-    foreach((array)($root['shipments']??[]) as $lot){
+    $grouped=[];$warnings=[];$loadings=[];
+    foreach($shipments as $lot){
         if(($lot['kind']??'')!=='lot'||!se_active($lot)||empty($lot['id']))continue;
         $contract=$contracts[$lot['contractRef']??'']??[];
         if(!$contract)continue;
-        $seller=$lot['seller']??$contract['seller']??'';
-        $entity=$seller==='TG'?($lot['customs']['exporter']??$contract['customsExporter']??''):$seller;
+        $entity=obr_company($lot,$contract);
         if(!in_array($entity,['TTI','BRM'],true))continue;
         $sites=obr_external_sites((array)($lot['loadingPlan']??[]));
         $rows=(array)($lot['millActuals']??[]);
@@ -106,10 +119,11 @@ function obr_receipts(array $values):array {
             $loading=obr_loading($raw,$lot,$contract,$sites,$entity,$blDate);
             if(!$loading)continue;
             $id=$entity.'|'.$lot['id'].'|'.$loading['container'];
+            $loadings[$id]=$loading;
             $identity=implode('|',[$entity,$loading['contract'],$loading['millKey'],$loading['brand'],$loading['packingKg']]);
             $candidates=array_filter($orders[$identity]??[],static fn($issued)=>$issued<=$loading['date']);
             if(count($candidates)!==1){
-                $warnings[$id]='Review bag PO for '.$loading['contract'].' · '.$loading['mill'].' · '.$loading['container'].'.';
+                $warnings[$id]='Review bag PO for';
                 continue;
             }
             $key=array_key_first($candidates);
@@ -118,14 +132,20 @@ function obr_receipts(array $values):array {
     }
     $receipts=[];
     foreach($grouped as $id=>$matches){
-        if(count($matches)!==1){$warnings[$id]='Conflicting outside-mill bag counts or PO lines for '.strrchr($id,'|').'.';continue;}
+        if(count($matches)!==1){$warnings[$id]='Review conflicting outside-mill bag counts or PO lines for';continue;}
         $receipt=reset($matches);
         unset($warnings[$id]);
         $receipts[$receipt['entity']][$receipt['key']][]=$receipt;
     }
-    $byEntity=[];
-    foreach($warnings as $id=>$warning)$byEntity[explode('|',$id,2)[0]][]=$warning;
-    return ['receipts'=>$receipts,'warnings'=>array_values($warnings),'warningsByEntity'=>$byEntity];
+    $byEntity=[];$review=[];
+    foreach($warnings as $id=>$warning){
+        $loading=$loadings[$id];
+        $key=$loading['entity'].'|'.$loading['contract'].'|'.$loading['millKey'].'|'.$warning;
+        $review[$key]??=['entity'=>$loading['entity'],'contract'=>$loading['contract'],'mill'=>$loading['mill'],'containers'=>[],'warning'=>$warning];
+        $review[$key]['containers'][]=$loading['container'];
+    }
+    foreach($review as $row)$byEntity[$row['entity']][]=$row['warning'].' '.$row['contract'].' · '.$row['mill'].' · '.count($row['containers']).' container(s).';
+    return ['receipts'=>$receipts,'warnings'=>array_merge([], ...array_values($byEntity)),'warningsByEntity'=>$byEntity];
 }
 
 function obr_count(array $rows,string $to):int {
