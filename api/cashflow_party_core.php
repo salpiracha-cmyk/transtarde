@@ -27,6 +27,27 @@ function cfp_books(array $state,array $masters):array {
     }unset($j);return $copy;
 }
 function cfp_key(string $v):string{return strtolower(preg_replace('/[^\p{L}\p{N}]/u','',$v)??'');}
+function cfp_review_stamp(array $row):string {
+    $posts=(array)($row['postIds']??[]);sort($posts);
+    return hash('sha256',json_encode([$row['id'],$row['currency'],$row['amount'],$posts],JSON_THROW_ON_ERROR));
+}
+
+function cfp_party_reviews(array $source,array $state,string $date):array {
+    foreach($source['rows'] as &$row){
+        if(empty($row['partyReviewStamp']))continue;
+        $review=$state['partyCashflowReviews'][$row['id']][$row['partyReviewStamp']]??[];
+        if(!$review||$review['effectiveDate']>$date)continue;
+        $row['partyCashflowReview']=$review;
+        if($review['treatment']==='PENDING')continue;
+        $source['warnings']=array_values(array_diff($source['warnings'],[$row['partyReviewWarning']]));
+        if($review['treatment']==='RECEIVABLE'){
+            $row['excluded']=false;$row['cashflowSection']='customers';
+            $row['reason']=$review['reason'];
+        }
+    }
+    unset($row);
+    return $source;
+}
 /** One net external position per company/party/currency. Estimates remain
  * separate from actual bills. Unknown identities are held for review. */
 function cfp_rows(array $source,array $state=[],array $masters=[]):array {
@@ -52,7 +73,12 @@ function cfp_rows(array $source,array $state=[],array $masters=[]):array {
             }
         }
         if(!empty($r['exporterDealId'])){$settled=false;$advanceOnly=true;foreach($r['postIds'] as $id){$type=(string)($state['journals'][$id]['sourceType']??'');$settled=$settled||$type==='FELLOW_EXPORTER_SETTLEMENT';$advanceOnly=$advanceOnly&&$type==='FELLOW_EXPORTER_ADVANCE';}$r['label']=$r['party'].' — SODA '.($r['sodaRef']??$r['exporterDealId']).' · '.($settled?'FINAL / POSTED':($advanceOnly?'ACTUAL ADVANCE RECEIVED':'ACTUAL / POSTED'));}if($r['cashflowSection']==='suppliers'&&$r['amount']>0&&!in_array('2190',$r['sourceAccounts'],true)&&empty($labour[cfp_key($r['party'])])){$r['excluded']=true;$r['reason']='Supplier debit balance requires advance / settlement reconciliation; no expected cash receipt has been assumed.';$source['warnings'][]=$r['party'].' · '.$r['reason'].' · '.implode(', ',$r['postIds']);}
-        if($r['amount']!==null&&abs($r['amount'])<.005)continue;$r['originalAmount']=$r['amount'];$r['sourceAccounts']=array_values(array_unique($r['sourceAccounts']));$r['sourceFingerprint']=hash('sha256',json_encode($r,JSON_THROW_ON_ERROR));$out[]=$r;}
+        if($r['amount']!==null&&abs($r['amount'])<.005)continue;
+        if(!empty($r['excluded'])&&str_starts_with($r['reason']??'','Supplier debit balance requires')){
+            $r['partyReviewStamp']=cfp_review_stamp($r);
+            $r['partyReviewWarning']=$r['party'].' · '.$r['reason'].' · '.implode(', ',$r['postIds']);
+        }
+        $r['originalAmount']=$r['amount'];$r['sourceAccounts']=array_values(array_unique($r['sourceAccounts']));$r['sourceFingerprint']=hash('sha256',json_encode($r,JSON_THROW_ON_ERROR));$out[]=$r;}
     $source['rows']=$out;$source['warnings']=array_values(array_unique($source['warnings']??[]));$source['cashflowBasis']='PARTY_V2';$source['basis']='Party-wise cash position: bank balances plus customer receipts and recoverable advances, less net supplier payables and separately identified estimates. Other ledger controls and inventory are excluded. Source journals are unchanged.';return $source;
 }
 

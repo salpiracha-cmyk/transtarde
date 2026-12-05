@@ -133,6 +133,19 @@ function fe_exposure_line(array $deal,string $key,string $date,string $label,flo
         'date'=>$date,'label'=>$label,'quantityKg'=>$kg,'amount'=>$amount===null?null:round($amount,2),'issue'=>$issue];
 }
 
+function fe_exposure_margin_display(array $working,array $exposure):array {
+    if($working['loadedMT']>0)return $working;
+    $receipts=array_values(array_filter($exposure,static fn($line)=>isset($line['nativeRiceQuantityKg'])));
+    $loaded=array_sum(array_column($receipts,'nativeRiceQuantityKg'))/1000;
+    if($loaded<=$working['loadedMT'])return $working;
+    $remaining=max(0.,$working['remainingMT']-$loaded);
+    $working['unloadedForecastPKR']=$working['remainingMT']>0?round($working['unloadedForecastPKR']*$remaining/$working['remainingMT'],2):0.;
+    $working['remainingMT']=$remaining;
+    $working['loadedMT']=$loaded;
+    $working['settlementPKR']=array_sum(array_column($receipts,'nativeRiceCost'));
+    return $working;
+}
+
 function fe_exposure_local(array $books,array $deal,array $values,string $date):array {
     $sales=se_rows($values,'tt35exportersale');$evidence=[];
     foreach($sales as $r)if(dt_native_parent_matches($deal,$r))foreach((array)($r['containers']??[]) as $load){
@@ -211,6 +224,7 @@ function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lo
         $nativeValue+=$netAgreement?$row[$kgField]*$estimate/1000:$posted['amount'];
         $nativePending+=$row[$kgField];$nativeOriginal+=$posted['amount'];$reconciled[]=$posted['postId'];
     }
+    $nativeKg=$supplierCovered;
     $bills=fe_exposure_linked_rice_bills($books,$deal,$lot,$date);
     $supplierCovered=max($supplierCovered,$bills['kg']);
     $goodsPending=max(0.,$pending-$supplierCovered);
@@ -227,11 +241,11 @@ function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lo
     $ratio=$profitKg/$kg;
     $out=$goodsPending<.001?[]:[fe_exposure_line($deal,$key,$on,$label,$goodsPending,$goods===null?null:-$goods*$goodsPending/$kg,$issue)];
     if($differentParty&&$goodsPending<.001)$out[]=fe_exposure_line($deal,$key,$on,$label,$kg,null,$issue);
-    if($netAgreement&&$supplierCovered>0&&!$differentParty&&!$bills['unknown']&&$finalKg<.001){
+    if($netAgreement&&$nativeKg>0&&!$differentParty&&!$bills['unknown']&&$finalKg<.001){
         $delta=$nativeOriginal-$nativePending*$estimate/1000;
         $out[]=fe_exposure_line($deal,$key.'|NATIVE',$on,'Commercial invoice net weight · '.$lot['lot'],$nativePending,$delta)+
             ['account'=>'2210','reconciledPostIds'=>$reconciled,'nativePostedAmount'=>-$nativeOriginal,'nativeRiceCost'=>$nativeValue,
-             'nativeRiceCostIsEstimate'=>$nativePending>0,'shipmentId'=>$lot['id']];
+             'nativeRiceQuantityKg'=>$nativeKg,'nativeRiceCostIsEstimate'=>$nativePending>0,'shipmentId'=>$lot['id']];
     }
     if(!$isPartner)return $out;
     $partnerCosts=$load['partnerExpensesPKR']??null;
