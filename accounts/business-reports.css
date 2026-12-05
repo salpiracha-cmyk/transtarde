@@ -10,6 +10,7 @@
 .pnlWorkingTable input,.pnlWorkingTable select{width:100%;box-sizing:border-box;min-width:0;font:inherit}
 .pnlWorkingTable input[type=number]{width:8rem;text-align:right}
 .pnlWorkingTable td:nth-child(2){min-width:16rem}
+.pnlWorkingTable td small{display:block;margin-top:.2rem;color:#627485;overflow-wrap:anywhere}
 .pnlWorkingTable .pnlSign{text-align:center;font-weight:700}
 .pnlReview,.pnlMinus{color:#9b261f}
 .pnlPlus{color:#176642}

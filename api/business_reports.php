@@ -20,7 +20,7 @@ try {
         if(!tt_verify_csrf((string)($input['csrf']??'')))br_out(['ok'=>false,'error'=>'Session expired. Refresh before saving.'],419);
     }
     $date=gm_date($_GET['date']??(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));
-    tt_release_read_session();
+    if(!$write)tt_release_read_session();
     $books=sp_read_books(TT_DATA_DIR.'/accounts.json');$ops=br_operations();$root=br_root($ops);$rates=dcd_group_rates($books,$date);
     if($kind==='arp')$result=br_arp($books,$ops,$root,$date,$rates);
     else {

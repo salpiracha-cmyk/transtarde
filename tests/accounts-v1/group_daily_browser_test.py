@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='daily-browser-') as tmp:
 define('TT_DATA_DIR',__DIR__.'/data');define('TT_DB_HOST','');
 function tt_require_login(){return ['id'=>1,'username'=>'Fixture','role'=>'Staff'];}
 function tt_user_can_module_action($u,$m,$i,$a){return true;}function tt_user_can_access_entity($u,$e,$a){return true;}
-function tt_release_read_session(){}function tt_verify_csrf($v){return $v==='fixture';}function tt_csrf(){return 'fixture';}
+function tt_release_read_session(){if(($_SERVER['REQUEST_METHOD']??'')!=='GET')throw new LogicException('Only reads may release their session.');}function tt_list_masters(){return [];}function tt_verify_csrf($v){return $v==='fixture';}function tt_csrf(){return 'fixture';}
 ''')
  books={'revision':7,'journals':{'BOOK1':{'id':'BOOK1','entity':'TTI','status':'Posted','date':'2026-10-01','lines':[{'account':'1110','debit':100,'credit':0}]}}}
  ops={'revision':4,'values':{'transtrade_export_v3_operational':json.dumps({'contracts':[{'ref':'TG/C1','seller':'TG','date':'2026-09-01','product':'Test Rice','commodity':'RICE','qty':100,'received':True}],'shipments':[]})}}
@@ -52,6 +52,24 @@ function tt_release_read_session(){}function tt_verify_csrf($v){return $v==='fix
     with page.expect_popup() as popup:page.locator('#gmPrint').click()
     printed=popup.value;printed.wait_for_load_state();text=printed.locator('body').inner_text();assert 'TGRD1' in text and 'Awaiting TG bank confirmation' in text and 'Draft source section' in text;printed.close();assert (bp.read_bytes(),op.read_bytes())==pending_before,'Pending report flow changed original books or stock'
     page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Daily editor overflows the mobile viewport'
+    # Save a shipment working through the real report endpoint with the production read-session guard.
+    exports=json.loads(ops['values']['transtrade_export_v3_operational'])
+    exports['contracts'][0].update(seller='TTI',currency='USD',incoterm='FOB',packings=[{'price':420,'size':50}])
+    exports['shipments']=[{'id':'PNL-LOT','kind':'lot','seller':'TTI','contractRef':'TG/C1','lotId':'TG/C1/L01',
+                           'millActuals':[{'number':'TEST1000011','netKg':27000,'grossKg':27100}],
+                           'commercial':{'saved':True,'date':'2026-10-15','invoiceNo':'PNL-INVOICE'}}]
+    ops['values']['transtrade_export_v3_operational']=json.dumps(exports)
+    op.write_text(json.dumps(ops));report_before=(bp.read_bytes(),op.read_bytes())
+    page.goto(f'http://127.0.0.1:{port}/accounts/business-reports.php?report=shipment')
+    page.locator('#brDate').fill('2026-10-17');page.locator('#brRefresh').click()
+    page.locator('#brShipment').select_option('PNL-LOT')
+    page.get_by_role('button',name='Prepare working',exact=True).click()
+    with page.expect_response(lambda r:r.request.method=='POST' and 'business_reports.php' in r.url) as saved_working:
+     page.get_by_role('button',name='Save P&L working',exact=True).click()
+    response=saved_working.value;assert response.ok,(response.status,response.text())
+    page.get_by_text('P&L working saved.',exact=True).wait_for()
+    assert json.loads((root/'data/shipment-pnl-working.json').read_text())
+    assert (bp.read_bytes(),op.read_bytes())==report_before,'Shipment P&L working changed the source books'
     assert not errors,errors;browser.close()
     print('PASS native Daily browser -> PHP -> snapshot, explicit completion, original bank/commitment facts, actual CSV/print, source conflict draft retention and mobile fit; no original book/stock writes')
   finally:server.terminate();server.wait(timeout=5)
