@@ -51,8 +51,36 @@ function gm_rows(array $rows):array {
 }
 function gm_total(array $rows,array $rates):array {
     $total=0.;$included=[];$excluded=[];
-    foreach($rows as $row){$row=gm_row($row);if($row['excluded']){$excluded[]=$row;continue;}$row['amountPKR']=round($row['amount']*gm_fx($rates,$row['currency']),2);$total+=$row['amountPKR'];$included[]=$row;}
+    foreach($rows as $row){if(!empty($row['excluded'])){$excluded[]=$row;continue;}$row=gm_row($row);$row['amountPKR']=round($row['amount']*gm_fx($rates,$row['currency']),2);$total+=$row['amountPKR'];$included[]=$row;}
     return ['totalPKR'=>round($total,2),'rows'=>$included,'excluded'=>$excluded];
+}
+
+function gm_cashflow_stamp(array $row):string {
+    return hash('sha256',json_encode([$row['id'],$row['currency'],$row['amount'],$row['sourceDate']??'',
+        $row['postIds']??[],$row['estimateLines']??[],$row['basis']??''],JSON_THROW_ON_ERROR));
+}
+
+/** Report overrides retain their suggested amount and never rewrite Accounts. */
+function gm_cashflow_review(array $rows,array $input,bool $complete):array {
+    if(count($input)>3000)throw new DomainException('Too many reviewed figures.');
+    $accepted=[];
+    foreach($rows as &$row){
+        if(!empty($row['excluded']))continue;
+        $id=$row['id'];$review=$input[$id]??null;if($review===null)continue;
+        if(!is_array($review)||!hash_equals(gm_cashflow_stamp($row),(string)($review['stamp']??'')))throw new DomainException('A suggested figure changed. Refresh and review '.$row['label'].'.');
+        $amount=$review['amount']??'';$reason=gm_text($review['reason']??'',500);$due=gm_text($review['due']??'',10);
+        if($amount!==''&&$reason==='')throw new DomainException('Enter a reason for changing '.$row['label'].'.');
+        if($due!==''&&!mr_valid_date($due))throw new DomainException('Enter a valid expected date for '.$row['label'].'.');
+        if($amount!==''||$due!==''||!empty($review['accepted'])){
+            $accepted[$id]=['stamp'=>$review['stamp'],'amount'=>$amount===''?'':round(gm_number($amount,'cash-flow amount',true),2),
+                'reason'=>$reason,'due'=>$due,'accepted'=>!empty($review['accepted'])];
+            $row['systemAmount']=$row['amount'];$row['cashflowReview']=$accepted[$id];
+            if($amount!=='')$row['amount']=$accepted[$id]['amount'];
+        }
+    }unset($row);
+    if(array_diff_key($input,$accepted))throw new DomainException('A cash-flow row is no longer current. Refresh and review the new figures.');
+    if($complete)foreach($rows as $row)if(empty($row['excluded'])&&($row['amount']??null)===null)throw new DomainException('Enter the missing cash-flow amount for '.$row['label'].'.');
+    return ['rows'=>$rows,'review'=>$accepted];
 }
 function gm_zakat(array $sections,array $rates,float $openingCarry,float $paid):array {
     $net=0.;$parts=[];$ids=[];
