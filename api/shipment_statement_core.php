@@ -35,7 +35,7 @@ function ss_advice_allocations_verified(array $books,array $receipt,array $journ
         if(($app['status']??'')!=='Posted'||($app['receiptId']??'')!==$receipt['id']||
            ($app['entity']??'')!==$receipt['entity']||($app['candidateId']??'')!==($allocation['targetId']??'')||
            ($app['transactionCurrency']??'')!==$receipt['transactionCurrency']||
-           !se_day($app['date']??'')||$app['date']>$date||
+           !mr_valid_date((string)($app['date']??''))||$app['date']>$date||
            abs((float)($app['amountNative']??0)-(float)($allocation['foreignAmount']??0))>.005)return false;
         foreach(['pakJournalId'=>$receipt['entity'],'tgJournalId'=>'TG'] as $key=>$entity){
             try{$post=ss_live_post($books,(string)($app[$key]??''),$entity,$date);}
