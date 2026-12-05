@@ -39,10 +39,14 @@
   const originalFetch=window.fetch.bind(window);
   window.fetch=async function(input,init){
     const url=typeof input==='string'?input:input?.url||'';
-    const api=/(?:^|\/)api\//.test(url);
+    const api=/(?:^|\/)api\//.test(url)&&!/(?:^|\/)api\/session_activity\.php(?:[?#]|$)/.test(url);
     const mutation=String(init?.method||input?.method||'GET').toUpperCase()!=='GET';
+    const form=api&&mutation?document.activeElement?.closest?.('dialog,[role="dialog"],.tt-layer,.pc-box'):null;
+    const heading=form?.querySelector('h1,h2,h3')?.textContent?.trim();
     let response;
-    try{response=await originalFetch(input,init);}catch(failure){if(api&&failure?.name!=='AbortError')error('Connection failed. Your action was not confirmed. Check the connection before retrying.',{persistent:mutation});throw failure;}
+    try{response=await originalFetch(input,init);}catch(failure){if(api&&failure?.name!=='AbortError')error(mutation
+        ? (heading?heading+' · ':'')+'The connection was interrupted before this change was confirmed. Check the entry before retrying.'
+        : 'Could not load this data. Refresh when the connection returns.',{persistent:mutation});throw failure;}
     if(api){
       try{const body=await response.clone().json();if(body?.cancelled)return response;if(body?.ok&&mutation&&!Object.hasOwn(body,'previews'))dismiss();if(!response.ok||body?.ok===false)error(body?.error||body?.message||`Accounts request failed (${response.status}).`,{persistent:mutation});}
       catch(_){if(!response.ok)error(`Accounts request failed (${response.status}). Please try again.`,{persistent:mutation});}

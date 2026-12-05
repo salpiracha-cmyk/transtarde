@@ -12,7 +12,9 @@ function lcl_read():array{tt_ensure_data_dir();if(!is_file(TT_LCL_FILE))return [
 try{
  $u=tt_require_login();if(!tt_user_can_open_module($u,'Accounts'))lcl_out(['ok'=>false,'error'=>'Accounts permission required.'],403);
  if($_SERVER['REQUEST_METHOD']!=='GET')lcl_out(['ok'=>false,'error'=>'Method not allowed.'],405);
- $entity=lcl_entity((string)($_GET['entity']??'TTI'));$party=trim((string)($_GET['party']??''));$s=lcl_read();$hidden=alv_hidden($s);$rows=[];$parties=[];
+ $entity=lcl_entity((string)($_GET['entity']??'TTI'));
+ if(!tt_user_can_access_entity($u,$entity,'View'))lcl_out(['ok'=>false,'error'=>'Company View permission required.'],403);
+ $party=trim((string)($_GET['party']??''));$s=lcl_read();$hidden=alv_hidden($s);$rows=[];$parties=[];
  foreach((array)($s['localSalesCandidates']??[]) as $x){
   if(alv_record_hidden((array)$x,$hidden))continue;
   if(!is_array($x)||($x['entity']??'')!==$entity||empty($x['journalId']))continue;

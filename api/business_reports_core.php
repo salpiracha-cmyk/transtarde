@@ -51,3 +51,58 @@ function br_arp(array $books,array $ops,array $root,string $date,array $rates):a
     $breakdown=[];foreach(['TTI','BRM','TG'] as $e){$own=static fn($items)=>array_values(array_filter($items,static fn($r)=>$r['entity']===$e));$breakdown[]=['entity'=>$e,'banks'=>br_currency_totals($own($banks)),'bankPKR'=>br_pkr_total($own($banks),$rates),'receivables'=>br_currency_totals($own($receivables)),'receivablePKR'=>br_pkr_total($own($receivables),$rates),'purchaseCount'=>count($own($purchases)),'salesCount'=>count($own($sales))];}
     return ['date'=>$date,'rates'=>$rates,'totals'=>['banks'=>br_currency_totals($banks),'bankPKR'=>br_pkr_total($banks,$rates),'receivables'=>br_currency_totals($receivables),'receivablePKR'=>br_pkr_total($receivables,$rates),'purchaseCount'=>count($purchases),'openPurchaseCount'=>count(array_filter($purchases,static fn($r)=>!$r['closed'])),'purchasedMinMT'=>br_sum($purchases,'contractedMinMT'),'purchasedMaxMT'=>br_sum($purchases,'contractedMaxMT'),'receivedMT'=>br_sum($purchases,'receivedMT'),'purchaseBalanceMinMT'=>br_sum($purchases,'undeliveredMinMT'),'purchaseBalanceMaxMT'=>br_sum($purchases,'undeliveredMaxMT'),'exportContractedMT'=>br_sum($exports,'contractedMT'),'exportLoadedMT'=>br_sum($exports,'loadedMT'),'exportPendingMT'=>br_sum($exports,'outstandingMT'),'fellowContractedMT'=>br_sum($additional,'contractedMT'),'fellowLoadedMT'=>br_sum($additional,'loadedMT'),'fellowPendingMT'=>br_sum($additional,'outstandingMT'),'salesCount'=>count($sales),'openSalesCount'=>count(array_filter($sales,static fn($r)=>!$r['closed'])),'contractedMT'=>br_sum($sales,'contractedMT'),'loadedMT'=>br_sum($sales,'loadedMT'),'pendingMT'=>br_sum($sales,'outstandingMT'),'loadingCount'=>count($loading)],'companies'=>$breakdown,'banks'=>$banks,'purchases'=>$purchases,'purchaseReceipts'=>br_purchase_receipts($purchases,$books,$ops),'sales'=>$sales,'fellowSales'=>$fellow['rows'],'loading'=>$loading,'receivables'=>$receivables,'holds'=>array_merge($source['holds'],array_map(static fn($s)=>['message'=>$s],$source['financials']['warnings'])),'basis'=>'Group overview through the selected Karachi date. Current saved contract versions; quantities are MT. Issued final buyer invoices less allocated receipts/advances. Closed delivery commitments contribute zero remaining tonnes; historical purchased/received totals retain them. Sales include fellow-exporter SODAs. A procurement/margin SODA linked to an existing export sale is shown against that sale and not added twice. Purchases include each original SODA once; dedicated/contract buying-for allocations are shown under the relevant fellow exporter. Closed documents or loading at/above contract or within 500 kg below it complete delivery; financial balances remain separate. Company detail is a breakdown of group totals, not additional balances.'];
 }
+
+/** Compare the physical loading source with the document figures saved by Exports. */
+function br_loading_documents(array $lot, array $operationValues, string $date): array
+{
+    $number = static function(array $row): string {
+        $raw = strtoupper((string)($row['number'] ?? $row['container'] ?? $row['containerNo'] ?? ''));
+        $number = preg_replace('/[^A-Z0-9]/','',$raw);
+        return preg_match('/^[A-Z]{4}[0-9]{7}$/D',$number) ? substr($number,0,10).'-'.substr($number,10) : '';
+    };
+    $positive = static fn($value): ?float => is_numeric($value) && (float)$value>0 ? (float)$value : null;
+    $dateThrough = static function($value) use ($date): bool {
+        $day = substr((string)$value,0,10);
+        return !mr_valid_date($day) || $day <= $date;
+    };
+    $containers = [];
+    foreach ((array)($lot['millActuals'] ?? []) as $actual) {
+        if (!is_array($actual) || !$dateThrough($actual['loadedDate'] ?? $actual['loadingDate'] ?? '')) continue;
+        $id = $number($actual);
+        if ($id === '') continue;
+        $scale = $positive($actual['weighbridgeKg'] ?? null) ?? $positive($actual['millNetKg'] ?? null);
+        $containers[$id] = ['container'=>$id,'location'=>(string)($actual['location'] ?? ''),
+            'weighbridgeKg'=>$scale,'stockOutKg'=>null,
+            'documentNetKg'=>$positive($actual['documentNetKg'] ?? null) ?? $positive($actual['netKg'] ?? null),
+            'documentGrossKg'=>$positive($actual['grossKg'] ?? null),'inExports'=>true];
+    }
+    $ownWeights = [];
+    foreach (gd_rows($operationValues,'tt30ship') as $load) {
+        if (!se_active($load) || ($load['_ttShipmentId'] ?? $load['shipmentId'] ?? '') !== $lot['id']) continue;
+        foreach ((array)($load['containers'] ?? []) as $loaded) {
+            if (!is_array($loaded) || !$dateThrough($loaded['date'] ?? '')) continue;
+            $id = $number($loaded);
+            if ($id === '') continue;
+            $weight = $positive($loaded['weight'] ?? null);
+            if (!isset($containers[$id])) $containers[$id] = ['container'=>$id,
+                'location'=>(string)($load['millName'] ?? $load['mill'] ?? ''),'weighbridgeKg'=>null,
+                'stockOutKg'=>null,'documentNetKg'=>null,'documentGrossKg'=>null,'inExports'=>false];
+            // Each co-loading gate pass contributes once to physical stock.
+            $gate = (string)($loaded['gate'] ?? '');
+            $sourceKey = $gate !== '' ? $gate : (string)($load['id'] ?? '').'|'.$id;
+            $ownWeights[$id][$sourceKey] = ['stockOutKg'=>$weight,
+                'weighbridgeKg'=>$positive($loaded['weighbridgeKg'] ?? null) ?? $weight];
+        }
+    }
+    foreach ($ownWeights as $id=>$weights) {
+        $containers[$id]['stockOutKg'] = br_sum($weights,'stockOutKg');
+        if ($containers[$id]['weighbridgeKg'] === null) $containers[$id]['weighbridgeKg'] = br_sum($weights,'weighbridgeKg');
+    }
+    $bl = (array)($lot['bl'] ?? []);
+    $draft = !empty($bl['draftSaved']) && $dateThrough($bl['draftSavedAt'] ?? '');
+    $final = !empty($bl['finalized']) && trim((string)($bl['blNo'] ?? '')) !== ''
+        && $dateThrough($bl['finalDocument']['uploadedAt'] ?? $bl['onBoardDate'] ?? '');
+    $loaded = !empty($lot['millLoadingCompleted']) && $dateThrough($lot['loadingCompletedAt'] ?? '');
+    return ['rows'=>array_values($containers),'loadingComplete'=>$loaded,'draftSaved'=>$draft,
+        'blFinalized'=>$final,'blNumber'=>$final?(string)$bl['blNo']:''];
+}

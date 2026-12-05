@@ -37,6 +37,46 @@ try {
         $state['groupManagementRecords']=(array)($reportState['groupManagementRecords']??[]);$state['groupManagementRequests']=(array)($reportState['groupManagementRequests']??[]);$state['revision']=(int)($reportState['revision']??0);
         $state['partyCashflowReviews']=(array)($reportState['partyCashflowReviews']??[]);
         $record=$state['groupManagementRecords'][$id]??['id'=>$id,'kind'=>$kind,'date'=>$date,'sections'=>[],'history'=>[],'createdAt'=>gmdate('c')];$result=[];
+        $worksheet=$kind==='ZAKAT'&&($action==='post-zakat-sheet'||(!$write&&($_GET['worksheet']??'')==='1'));
+        if($worksheet){
+            require_once __DIR__.'/annual_zakat_core.php';
+            $legacy=!empty($record['sections'])&&empty($record['zakatSheet']);
+            if($write){
+                $needed=empty($record['zakatSheet'])?'Create':'Edit';
+                if(!gm_permission($user,$kind,$needed,$origin))gm_out(['ok'=>false,'error'=>$needed.' permission is required for this assessment.'],403);
+                $key=gm_text($body['requestKey']??'',128);
+                if(!preg_match('/^[A-Za-z0-9._:-]{8,128}$/D',$key))throw new DomainException('Reload the worksheet before posting.');
+                $requestId=$id.'|'.(string)($user['id']??0).'|zakat-sheet|'.$key;
+                $fingerprint=hash('sha256',json_encode($body,JSON_THROW_ON_ERROR));
+                $prior=$state['groupManagementRequests'][$requestId]??null;
+                if($prior&&!hash_equals($prior['fingerprint'],$fingerprint))gm_out(['ok'=>false,'error'=>'This post key belongs to a different version.'],409);
+                if(!$prior){
+                    if($legacy)throw new DomainException('Open the original assessment to continue this saved record.');
+                    if((int)($body['version']??-1)!==(int)($record['zakatSheet']['version']??0))
+                        gm_out(['ok'=>false,'error'=>'The assessment changed. Open the saved version before posting.'],409);
+                    $worksheetSource=az_sheet_source($state,$record);
+                    if(!hash_equals($worksheetSource['stamp'],(string)($body['sourceStamp']??'')))
+                        gm_out(['ok'=>false,'error'=>'Cash Flow or eligible assets changed. Refresh the sources and review the worksheet before posting.'],409);
+                    $record=az_post($record,$body,$worksheetSource,$user,$state['groupManagementRecords']);
+                    gm_record_summary($record,$state,(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));
+                    $state['groupManagementRecords'][$id]=$record;
+                    $state['groupManagementRequests'][$requestId]=['fingerprint'=>$fingerprint];
+                    $state['revision']++;
+                    gm_save_report_store($reportFile,$state);
+                }
+            }
+            $records=[];
+            foreach($state['groupManagementRecords'] as $saved)if(($saved['kind']??'')==='ZAKAT')$records[]=$saved['date'];
+            $summary=null;$summaryError='';
+            if(!empty($record['sections'])){
+                try{$summary=gm_record_summary($record,$state,(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));}
+                catch(DomainException $e){$summaryError=$e->getMessage();}
+            }
+            gm_out(['ok'=>true,'date'=>$date,'records'=>$records,'legacy'=>$legacy,'sheet'=>$record['zakatSheet']??null,
+                'header'=>$record['sections']['header']['data']??[],'source'=>$legacy?null:az_sheet_source($state,$record),
+                'summary'=>$summary,'summaryError'=>$summaryError,
+                'canCreate'=>gm_permission($user,$kind,'Create',$origin),'canEdit'=>gm_permission($user,$kind,'Edit',$origin)]);
+        }
         if($write&&$action==='save-party-review'){
             if($kind!=='DAILY'||!gm_permission($user,$kind,'Edit',$origin))gm_out(['ok'=>false,'error'=>'Cash Flow Edit permission is required.'],403);
             $rowId=gm_text($body['rowId']??'',100);$reason=gm_text($body['reason']??'',500);
@@ -58,6 +98,7 @@ try {
             gm_save_report_store($reportFile,$state);
             $result=['message'=>'Party cash flow review saved.'];
         }elseif($write){
+            if($kind==='ZAKAT'&&!empty($record['zakatSheet']))throw new DomainException('Amend this assessment from the annual worksheet.');
             if($action!=='save-section'&&!($action==='save-sheet'&&$kind==='DAILY'&&$section==='daily'))throw new DomainException('Select a valid report action.');
             $allowed=$kind==='ZAKAT'?['header','financials','properties','gold','shares','adjustments']:($kind==='COSTING'?['header','costing']:($kind==='DAILY'?['header','daily','adjustments']:['header','financials','adjustments']));
             if(!in_array($section,$allowed,true))throw new DomainException('Select a valid section.');

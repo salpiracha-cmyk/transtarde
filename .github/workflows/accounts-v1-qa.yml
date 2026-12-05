@@ -63,6 +63,7 @@ jobs:
           php tests/accounts-v1/intercompany_advance_application_test.php
           node tests/accounts-v1/tg_internal_source_value_test.js
           php tests/accounts-v1/group_zakat_payments_test.php
+          php tests/accounts-v1/annual_zakat_test.php
           php tests/accounts-v1/group_daily_test.php
           php tests/accounts-v1/commodity_quantity_test.php
           python3 tests/accounts-v1/commodity_quantity_endpoint_test.py
@@ -472,6 +473,7 @@ jobs:
           node tests/accounts-v1/director_cashflow_output_test.js
           node tests/accounts-v1/business_reports_browser_test.js
           node tests/accounts-v1/group_management_ui_test.js
+          node tests/accounts-v1/annual_zakat_browser_test.js
           node tests/accounts-v1/group_daily_ui_test.js
           node tests/accounts-v1/withholding_ui_test.js
           node tests/accounts-v1/mill_date_control_test.js

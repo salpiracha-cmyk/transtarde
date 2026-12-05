@@ -26,6 +26,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require
  attention=[{kind:'LATE',type:'Late arrival',message:'Late delivery',reference:'P1',details:{Pohanch:'P1',Truck:'ABC-123'},approval:{releaseHold:true},canApprove:true,id:'L1',fingerprint:'version1',target:{sodaNo:'S1'}},
    {kind:'SODA',type:'Overdue Soda',message:'Quantity outstanding',target:{sodaNo:'S1'}}];
  await w.__home.loadDashboardSummary();
+ assert.equal(q('#ttPendingWork').open,false,'Pending work starts collapsed');
+ assert.equal(q('#ttPendingWork').hidden,false,'A non-empty count is visible');
  assert.equal(w.document.querySelectorAll('[data-attention-review]').length,2);
  assert.equal(w.document.querySelectorAll('[data-attention-approve]').length,1);
  q('[data-attention-review="0"]').click();
@@ -38,6 +40,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require
  assert.equal(approvalPosts[0].action,'approve_late_pohanch');
  assert.equal(approvalPosts[0].fingerprint,'version1');
  assert.equal(q('#ttPendingCount').textContent,'Pending Work (0)');
+ assert.equal(q('#ttPendingWork').hidden,true,'Hide the empty queue');
  w.fetch=currentFetch;
  w.eval(fs.readFileSync('accounts/bank-payment-details.js','utf8'));const accounts=[{id:'small',bookBalance:10},{id:'default',bookBalance:0,isDefault:2},{id:'large',bookBalance:500},{id:'zero',bookBalance:0},{id:'overdraft',bookBalance:-20}];q('#pay').value='small';w.TT_BANK_PAYMENT_DETAILS.orderChoices(q('#pay'),accounts);assert.equal(q('#pay').value,'small','Ordering never changes a saved selection');assert.deepEqual([...q('#pay').options].map(o=>o.value),['','default','large','small','zero','overdraft']);assert.equal(q('#pay option[value=zero]').dataset.bankBalance,'0');assert.equal(q('#pay option[value=default]').dataset.bankDefault,'true');
  const deferred=[];w.fetch=(url,opts={})=>{assert.notEqual(opts.method,'POST');return new Promise((resolve,reject)=>deferred.push({url,resolve,reject}))};
