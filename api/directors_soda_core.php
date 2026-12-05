@@ -18,8 +18,9 @@ function dt_validate_arrangement(array &$d,array $b):void {
     $yield=$b['recoveryPct']??null;$d['recoveryPct']=$local&&$yield!==null&&$yield!==''?dt_positive($yield,'expected final-rice recovery percentage'):null;
     if(($d['recoveryPct']??0)>100)throw new DomainException('Final-rice recovery cannot exceed 100%.');
     $goodsUnit=dt_enum($b['goodsEstimateUnit']??'MT',['MT','KG'],'supplier rice rate unit');
-    if($partnership&&isset($b['goodsEstimateUnit']))$d['goodsEstimateUnit']=$goodsUnit;
-    $d['goodsEstimatePKRPerMT']=$partnership?gm_number($b['goodsEstimatePKRPerMT']??0,'supplier goods cost estimate')*($goodsUnit==='KG'?1000:1):0.;
+    $hasGoodsEstimate=$partnership||$d['arrangement']==='MARGIN';
+    if($hasGoodsEstimate&&isset($b['goodsEstimateUnit']))$d['goodsEstimateUnit']=$goodsUnit;
+    $d['goodsEstimatePKRPerMT']=$hasGoodsEstimate?gm_number($b['goodsEstimatePKRPerMT']??0,'supplier goods cost estimate')*($goodsUnit==='KG'?1000:1):0.;
     $share=$b['partnerSharePct']??null;$d['partnerSharePct']=$partnership?($share===null||$share===''?null:gm_number($share,'fellow exporter share')):0.;
     if($private){
         if($d['direction']!=='PURCHASE'||$d['currency']!=='USD')throw new DomainException('Private-margin partnership requires a USD purchase linked to our shipment.');

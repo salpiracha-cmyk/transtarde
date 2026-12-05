@@ -168,7 +168,7 @@ function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lo
     $goods=$load['supplierGoodsCostPKR']??null;$estimate=(float)($deal['goodsEstimatePKRPerMT']??0);
     if($goods===null&&$supplierCovered>=$kg-.001)$goods=$bills['kg']>=$kg-.001?$bills['value']:$nativeValue;
     $salePerMT=(float)($lot['contractPrice']??$deal['price']??0)*((($lot['currency']??$deal['currency'])==='USD')?(float)($deal['fx']??0):1.);
-    if(!$isPartner&&$deal['arrangement']==='MARGIN')$estimate=(float)$deal['price']*(($deal['currency']??'PKR')==='USD'?(float)$deal['fx']:1.);
+    if($deal['arrangement']==='MARGIN'&&$estimate<=0)$estimate=(float)$deal['price']*(($deal['currency']??'PKR')==='USD'?(float)$deal['fx']:1.);
     $issue='';
     if($bills['unknown'])$issue='Allocate the quantity covered by the linked posted rice bill.';
     elseif($goods===null&&$estimate<=0)$issue='Enter the agreed supplier rice cost.';
