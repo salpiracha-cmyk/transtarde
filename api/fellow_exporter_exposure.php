@@ -80,13 +80,30 @@ function fe_exposure_final_weights(array $books,array $deal,string $date):array 
 function fe_exposure_native_payables(array $books,array $lot,string $entity,string $date):array {
     $out=[];
     foreach((array)($books['purchaseSodaLiftings']??[]) as $load){
-        if(($load['entity']??'')!==$entity||($load['shipmentId']??'')!==$lot['id']||!empty($load['reversed']))continue;
-        $j=$books['journals'][$load['journalId']??'']??[];
+        if(($load['entity']??'')!==$entity||!empty($load['reversed']))continue;
+        $shipment=(string)($load['shipmentId']??'');
+        if($shipment!==$lot['id']&&($shipment!==''||empty($lot['lot'])||
+            ($load['contractRef']??'')!==$lot['contract']||($load['lotRef']??'')!==$lot['lot']))continue;
+        $postId=(string)($load['journalId']??'');$j=$books['journals'][$postId]??[];
         if(!se_posted($j,$entity,$date)||($j['sourceType']??'')!=='EX_MILL_PURCHASE_LIABILITY'||
-            ($j['meta']['sourceKey']??'')!==($load['sourceKey']??null))continue;
+            empty($load['sourceKey'])||($j['meta']['sourceKey']??'')!==$load['sourceKey'])continue;
+        $eventId=$entity.'|COMMODITY_RECEIPT_ACCEPTED|'.$load['sourceKey'];
+        $event=$books['events'][$eventId]??[];
+        $bill=$books['commodityBills'][$event['billId']??'']??[];
+        $final=$books['journals'][$bill['journalId']??'']??[];
+        $actual=null;
+        if(($event['journalId']??'')===$postId&&se_posted($final,$entity,$date)&&($final['sourceType']??'')==='COMMODITY_BILL_VERIFIED'){
+            foreach((array)($bill['receiptAllocations']??[]) as $allocation){
+                if(($allocation['eventId']??'')===$eventId&&($allocation['sourceKey']??'')===$load['sourceKey']&&
+                    ($allocation['component']??'COMMODITY')==='COMMODITY'&&isset($allocation['supplierPayableShare'])){
+                    $actual=(float)$allocation['supplierPayableShare'];
+                    break;
+                }
+            }
+        }
         $number=fe_exposure_container_id((string)($load['container']??''));
-        if($number!=='')$out[$number]=['partyId'=>$j['meta']['supplierId']??'','party'=>$j['meta']['party']??'',
-            'amount'=>(float)($load['provisionalAmount']??0)];
+        if($number!=='')$out[$number]=['partyId'=>$j['meta']['supplierId']??'','party'=>($j['meta']['supplier']??'')?:($j['meta']['party']??''),
+            'amount'=>(float)($load['provisionalAmount']??$j['totalCredit']??0),'postId'=>$postId,'actual'=>$actual];
     }
     return $out;
 }
@@ -140,7 +157,23 @@ function fe_exposure_site_matches(string $party,string $site):bool {
         preg_replace('/(?:rice)?mills?$/','',$name)===preg_replace('/(?:rice)?mills?$/','',$location));
 }
 
-function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lot,array $rows,array $native,string $date):array {
+function fe_exposure_same_party(array $deal,array $original):bool {
+    if(($original['partyId']??'')!==''&&$original['partyId']===($deal['partyId']??''))return true;
+    $originalName=fe_exposure_party_key((string)($original['party']??''));
+    return $originalName!==''&&$originalName===fe_exposure_party_key((string)$deal['party']);
+}
+
+function fe_exposure_original_supplier(array $books,array $deal,array $lots,string $date):bool {
+    foreach($lots as $lot){
+        if($lot['contract']!==$deal['contractRef'])continue;
+        foreach(fe_exposure_native_payables($books,$lot,$deal['entity'],$date) as $posted){
+            if(fe_exposure_same_party($deal,$posted))return true;
+        }
+    }
+    return false;
+}
+
+function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lot,array $rows,array $native,string $date,string $site=''):array {
     $isPartner=in_array($deal['arrangement'],['PARTNERSHIP','PARTNERSHIP_MARGIN'],true);
     if(!$rows)return [];
     $load=null;
@@ -150,7 +183,7 @@ function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lo
     $identified=(string)($shipment['outsideLoading']['dealId']??$shipment['loadingPlan']['outsideDealId']??'');
     if($identified!==''&&$identified!==$deal['id'])return [];
     if(!$load&&$identified==='')$rows=array_values(array_filter($rows,static fn($r)=>$r['outsideDealId']===$deal['id']||
-        ($r['outsideDealId']===''&&fe_exposure_site_matches($deal['party'],$r['location']))));
+        ($r['outsideDealId']===''&&fe_exposure_site_matches($site?:$deal['party'],$r['location']))));
     if(!$rows)return [];
     $kgField=($deal['billingWeightBasis']??'NET')==='GROSS'?'grossKg':'netKg';
     $kg=array_sum(array_column($rows,$kgField));$on=max(array_column($rows,'date'));$count=count($rows);
@@ -166,26 +199,40 @@ function fe_exposure_purchase(array $books,array $deal,array $shipment,array $lo
     if(isset($final[$key])&&$pending<.001&&$profitKg<.001)return [];
     $missingWeight=count(array_filter($rows,static fn($row)=>$row[$kgField]<=0));
     if($missingWeight)return [fe_exposure_line($deal,$key,$on,$label,$pending,null,'Review the '.$kgField.' weights for the saved containers.')];
-    $supplierCovered=0.;$nativeValue=0.;
+    $supplierCovered=0.;$nativeValue=0.;$nativeOriginal=0.;$nativePending=0.;$reconciled=[];$differentParty=false;
+    $estimate=(float)($deal['goodsEstimatePKRPerMT']??0);
+    $netAgreement=$kgField==='netKg'&&$estimate>0;
     foreach($rows as $row){
         $posted=$native[$row['number']]??null;
-        if($posted&&(($posted['partyId']!==''&&$posted['partyId']===$deal['partyId'])||
-            fe_exposure_site_matches($deal['party'],$posted['party']))){$supplierCovered+=$row[$kgField];$nativeValue+=$posted['amount'];}
+        if(!$posted)continue;
+        $supplierCovered+=$row[$kgField];
+        if(!fe_exposure_same_party($deal,$posted)){$differentParty=true;continue;}
+        if($posted['actual']!==null){$nativeValue+=$posted['actual'];continue;}
+        $nativeValue+=$netAgreement?$row[$kgField]*$estimate/1000:$posted['amount'];
+        $nativePending+=$row[$kgField];$nativeOriginal+=$posted['amount'];$reconciled[]=$posted['postId'];
     }
     $bills=fe_exposure_linked_rice_bills($books,$deal,$lot,$date);
     $supplierCovered=max($supplierCovered,$bills['kg']);
     $goodsPending=max(0.,$pending-$supplierCovered);
-    $goods=$load['supplierGoodsCostPKR']??null;$estimate=(float)($deal['goodsEstimatePKRPerMT']??0);
+    $goods=$load['supplierGoodsCostPKR']??null;
     if($goods===null&&$supplierCovered>=$kg-.001)$goods=$bills['kg']>=$kg-.001?$bills['value']:$nativeValue;
     $salePerMT=(float)($lot['contractPrice']??$deal['price']??0)*((($lot['currency']??$deal['currency'])==='USD')?(float)($deal['fx']??0):1.);
     if($deal['arrangement']==='MARGIN'&&$estimate<=0)$estimate=(float)$deal['price']*(($deal['currency']??'PKR')==='USD'?(float)$deal['fx']:1.);
     $issue='';
-    if($bills['unknown'])$issue='Allocate the quantity covered by the linked posted rice bill.';
+    if($differentParty)$issue='Match the SODA party to the supplier on the original purchase receipt.';
+    elseif($bills['unknown'])$issue='Allocate the quantity covered by the linked posted rice bill.';
     elseif($goods===null&&$estimate<=0)$issue='Enter the agreed supplier rice cost.';
     elseif($goods===null&&$isPartner&&$salePerMT>0&&$estimate<$salePerMT/100&&$estimate*1000>=$salePerMT/4)$issue='Confirm whether the saved rice rate is PKR per kg or per MT.';
     $goods=$issue===''?($goods??$estimate*$kg/1000):null;
     $ratio=$profitKg/$kg;
     $out=$goodsPending<.001?[]:[fe_exposure_line($deal,$key,$on,$label,$goodsPending,$goods===null?null:-$goods*$goodsPending/$kg,$issue)];
+    if($differentParty&&$goodsPending<.001)$out[]=fe_exposure_line($deal,$key,$on,$label,$kg,null,$issue);
+    if($netAgreement&&$supplierCovered>0&&!$differentParty&&!$bills['unknown']&&$finalKg<.001){
+        $delta=$nativeOriginal-$nativePending*$estimate/1000;
+        $out[]=fe_exposure_line($deal,$key.'|NATIVE',$on,'Commercial invoice net weight · '.$lot['lot'],$nativePending,$delta)+
+            ['account'=>'2210','reconciledPostIds'=>$reconciled,'nativePostedAmount'=>-$nativeOriginal,'nativeRiceCost'=>$nativeValue,
+             'nativeRiceCostIsEstimate'=>$nativePending>0,'shipmentId'=>$lot['id']];
+    }
     if(!$isPartner)return $out;
     $partnerCosts=$load['partnerExpensesPKR']??null;
     if($partnerCosts!==null&&$partnerCosts>0)$out[]=fe_exposure_line($deal,$key.'|EXPENSES',$on,'Fellow exporter expenses · '.$lot['lot'],$profitKg,-$partnerCosts*$ratio);
@@ -247,6 +294,11 @@ function fe_exposure_rows(array $books,array $root,array $values,string $entity,
         !in_array(strtoupper((string)($d['status']??'')),['DELETED','CANCELLED'],true)));
     $lots=dt_lots($root,$entity);$out=[];
     $parties=defined('TT_DATA_DIR')&&function_exists('tt_list_masters')?dt_parties($books,$entity):[];
+    $mills=[];
+    if(array_filter(array_column($deals,'outsideMillId'))&&function_exists('tt_list_masters')){
+        require_once __DIR__.'/outside_export_loading_core.php';
+        $mills=oel_mill_choices(tt_list_masters());
+    }
     $shipments=array_column((array)($root['shipments']??[]),null,'id');
     foreach($deals as $d)if(($d['arrangement']??'')==='EX_MILL')array_push($out,...fe_exposure_local($books,$d,$values,$date));
     foreach($deals as $d)if($d['direction']==='SALE'&&$d['arrangement']==='PARTNERSHIP'){
@@ -263,14 +315,15 @@ function fe_exposure_rows(array $books,array $root,array $values,string $entity,
         if(!$rows)continue;
         $native=fe_exposure_native_payables($books,$lot,$entity,$date);
         $idMatch=(string)($shipment['outsideLoading']['dealId']??$shipment['loadingPlan']['outsideDealId']??'');
-        $purchases=array_values(array_filter($deals,static function($d)use($lot,$idMatch,$rows){
+        $purchases=array_values(array_filter($deals,static function($d)use($lot,$idMatch,$rows,$mills){
             if($d['direction']!=='PURCHASE'||$d['contractRef']!==$lot['contract']||!in_array($d['arrangement'],['MARGIN','PARTNERSHIP','PARTNERSHIP_MARGIN'],true))return false;
             if($idMatch!=='')return $idMatch===$d['id'];
-            foreach($rows as $r)if($r['outsideDealId']===$d['id']||($r['outsideDealId']===''&&fe_exposure_site_matches($d['party'],$r['location'])))return true;
+            $site=$mills[$d['outsideMillId']??'']??$d['party'];
+            foreach($rows as $r)if($r['outsideDealId']===$d['id']||($r['outsideDealId']===''&&fe_exposure_site_matches($site,$r['location'])))return true;
             foreach((array)($d['loadings']??[]) as $r)if(($r['shipmentId']??'')===$lot['id'])return true;
             return false;
         }));
-        if(count($purchases)===1){array_push($out,...fe_exposure_purchase($books,$purchases[0],$shipment,$lot,$rows,$native,$date));continue;}
+        if(count($purchases)===1){$d=$purchases[0];array_push($out,...fe_exposure_purchase($books,$d,$shipment,$lot,$rows,$native,$date,$mills[$d['outsideMillId']??'']??''));continue;}
         $uncovered=array_values(array_filter($rows,static fn($row)=>!isset($native[$row['number']])));
         array_push($out,...fe_exposure_outside_review($books,$lot,$uncovered,$parties,$entity));
     }

@@ -87,7 +87,24 @@ try {
                     $before=$d;if($asOf<$d['date'])throw new DomainException('Report date precedes this agreement.');if(in_array($action,['post_settlement','post_local_cost','payment','advance'],true)){foreach(array_merge((array)$d['settlementPosts'],(array)$d['payments']) as $p)if($p['date']>$asOf)throw new DomainException('A later financial entry exists. Use a current adjustment instead of backdating.');}
                     if($action==='production_instruction'){$d=dt_production_instruction($d,$b,dt_production_choices($s,$entity,$asOf),$nativeSales,$asOf);$d['productionIssuedBy']=$u['full_name']??$u['username'];$d['productionIssuedAt']=gmdate('c');
                     }elseif($action==='amend_deal'){
-                        if($d['settlementPosts'])throw new DomainException('Posted settlement agreements retain their commercial terms. Create a separately referenced amendment for new quantities.');$reason=gm_text($b['reason']??'',500);if($reason==='')throw new DomainException('Enter the commercial amendment reason.');$clean=dt_set_outside_mill(dt_deal($b+$d,$parties,(string)$d['partyId']),$b,oel_mill_choices(tt_list_masters()),$root,$d);if(array_key_exists('bagTerms',$b))$clean['bagTerms']=ba_terms($s,$entity,(array)$b['bagTerms'],ba_suppliers(tt_list_masters(),$parties));if($clean['arrangement']!==$d['arrangement']&&($d['loadings']||$d['payments']||dt_native_state($d,$nativeSales,$asOf)['loadedMT']>0))throw new DomainException('Preserve the arrangement after loading or receiving money; create a separately referenced SODA for a different arrangement.');foreach(['partyId','direction','entity','currency'] as $k)if($clean[$k]!==$d[$k])throw new DomainException('The original party, direction, currency and company are preserved.');
+                        if($d['settlementPosts'])throw new DomainException('Posted settlement agreements retain their commercial terms. Create a separately referenced amendment for new quantities.');$reason=gm_text($b['reason']??'',500);if($reason==='')throw new DomainException('Enter the commercial amendment reason.');$clean=dt_set_outside_mill(dt_deal($b+$d,$parties,(string)$d['partyId']),$b,oel_mill_choices(tt_list_masters()),$root,$d);if(array_key_exists('bagTerms',$b))$clean['bagTerms']=ba_terms($s,$entity,(array)$b['bagTerms'],ba_suppliers(tt_list_masters(),$parties));if($clean['arrangement']!==$d['arrangement']&&($d['loadings']||$d['payments']||dt_native_state($d,$nativeSales,$asOf)['loadedMT']>0))throw new DomainException('Preserve the arrangement after loading or receiving money; create a separately referenced SODA for a different arrangement.');
+                        foreach(['direction','entity','currency'] as $k)if($clean[$k]!==$d[$k])throw new DomainException('The original direction, currency and company are preserved.');
+                        if($clean['partyId']!==$d['partyId']){
+                            require_once __DIR__.'/fellow_exporter_exposure.php';
+                            $approval=dt_workspace_permission($u,'Approve',$origin)&&dt_entity_permission($u,$entity,'Approve',false,$origin);
+                            $assigned=array_filter($root['shipments']??[],static fn($lot)=>
+                                ($lot['outsideLoading']['dealId']??$lot['loadingPlan']['outsideDealId']??'')===$d['id']);
+                            if(!$approval||$clean['direction']!=='PURCHASE'||$clean['contractRef']!==$d['contractRef']||
+                                $clean['arrangement']!==$d['arrangement']||$assigned||
+                                fe_delete_issue($s,$d,$nativeSales,dt_read_other_bag_sources())!==''||
+                                !fe_exposure_original_supplier($s,$clean,$lots,$asOf))
+                                throw new DomainException('To correct the party, select the original Accounts supplier for this shipment. This SODA must have no linked transactions or loading instructions, and the change requires approval access.');
+                            foreach((array)($s['exporterDeals']??[]) as $other){
+                                if($other['id']!==$d['id']&&($other['status']??'')!=='Deleted'&&$other['entity']===$entity&&
+                                    $other['direction']==='PURCHASE'&&$other['partyId']===$clean['partyId']&&$other['contractRef']===$clean['contractRef'])
+                                    throw new DomainException('This shipment already has a fellow-exporter SODA for the original supplier.');
+                            }
+                        }
                         if($clean['contractRef']!==$d['contractRef']){
                             $assigned=array_filter($root['shipments']??[],static fn($lot)=>($lot['outsideLoading']['dealId']??'')===$d['id']&&!empty($lot['loadingPlan']['outsideDirect']));
                             if(($d['arrangement']??'')!=='PARTNERSHIP_MARGIN'||$d['loadings']||$d['payments']||$assigned||!in_array($clean['contractRef'],array_column(dt_contracts($root,$lots,$entity),'ref'),true)){
@@ -108,7 +125,18 @@ try {
                     }elseif($action==='review_local'){if($d['arrangement']!=='EX_MILL'||empty($b['reviewConfirmed']))throw new DomainException('Confirm the delivered quantities and actual bags amount.');$native=dt_native_state($d,$nativeSales,$asOf);$bags=gm_number($b['bagDeductionPKR']??null,'confirmed bags deduction for all loaded goods');if($bags>$native['loadedMT']*$d['price']+.005)throw new DomainException('Bags deduction exceeds loaded sale value.');$d['localReviewVersion']=2;$d['bagDeductionPKR']=$bags;$d['bagDeductionLoadedMT']=$native['loadedMT'];$d['localReviewHash']=dt_local_review_hash($s,$d,$native);
                     }elseif($action==='advance'){$result=dt_advance($s,$d,$b,$u,$asOf);
                     }elseif($action==='post_local_cost'){$result=dt_post_local_cost($s,$d,dt_working($s,$d,$lots,$asOf,$nativeSales),$u,$asOf);
-                    }elseif($action==='post_settlement'){if($d['arrangement']==='EX_MILL'&&empty($b['finalQuantitiesConfirmed']))throw new DomainException('Confirm that the delivered quantities and bags amount are final for this bill.');$result=dt_post_settlement($s,$d,dt_working($s,$d,$lots,$asOf,$nativeSales),$u,$asOf,gm_text($b['exceptionNote']??'',1000));}
+                    }elseif($action==='post_settlement'){
+                        if($d['arrangement']==='EX_MILL'&&empty($b['finalQuantitiesConfirmed']))throw new DomainException('Confirm that the delivered quantities and bags amount are final for this bill.');
+                        if($d['direction']==='PURCHASE'){
+                            require_once __DIR__.'/fellow_exporter_exposure.php';
+                            foreach((array)$d['loadings'] as $loading){
+                                $lot=$lots[$loading['shipmentId']??'']??null;
+                                if($lot&&fe_exposure_original_supplier($s,$d,[$lot],$asOf))
+                                    throw new DomainException('Post the supplier bill against the original Ex-Mill receipts in Accounts → Commodity Bills.');
+                            }
+                        }
+                        $result=dt_post_settlement($s,$d,dt_working($s,$d,$lots,$asOf,$nativeSales),$u,$asOf,gm_text($b['exceptionNote']??'',1000));
+                    }
                     else{$result=dt_payment($s,$d,$b,$u,$asOf);}
                     if(in_array($action,['amend_deal','production_instruction'],true))dt_assert_other_bag_route($before,$d,dt_read_other_bag_sources());$d['version']++;$d['history'][]=['action'=>$action,'reason'=>gm_text($b['reason']??'',500),'before'=>array_diff_key($before,['history'=>true]),'by'=>$u['full_name']??$u['username'],'at'=>gmdate('c')];$s['exporterDeals'][$id]=$d;$result+=['id'=>$id];
                 }else throw new DomainException('Select a valid trading action.');
