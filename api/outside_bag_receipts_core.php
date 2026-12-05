@@ -31,7 +31,7 @@ function obr_loading(array $raw,array $lot,array $contract,array $sites,string $
     if($location===''&&count($sites)===1&&count((array)($lot['loadingPlan']['allocations']??[]))===1)$location=(string)reset($sites);
     $mill=se_key($location);
     if(!preg_match('/^[A-Z]{4}\d{7}$/D',$number)||!$bags||$date===''||$mill===''||
-        preg_match('/^(?:tti(?:rice)?mills?|transtrade(?:international)?(?:ricemills?)?)$/',$mill))return null;
+        preg_match('/^(?:tti(?:rice)?mills?|transtrade(?:international)?ricemills?)/',$mill))return null;
     if(!isset($sites[$mill])&&empty($raw['outsideDealId'])&&empty($raw['nativeOutside'])&&
         !str_starts_with((string)($raw['contributionId']??''),'EX|'))return null;
     $packIndex=$raw['packIndex']??(count((array)($contract['packings']??[]))===1?0:null);
@@ -113,7 +113,7 @@ function obr_receipts(array $values):array {
                 continue;
             }
             $key=array_key_first($candidates);
-            $grouped[$id][$key.'|'.$loading['bags']]=['key'=>$key]+$loading;
+            $grouped[$id][$key.'|'.$loading['bags']]??=['key'=>$key]+$loading;
         }
     }
     $receipts=[];
