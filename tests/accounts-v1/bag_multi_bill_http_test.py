@@ -6,7 +6,7 @@ with tempfile.TemporaryDirectory(prefix='bag-multi-bill-') as tmp:
  for d in ['api','accounts','data']:(root/d).mkdir()
  for n in ['bag_purchases.php','nonwoven_bag_bills.php','bag_acceptance_core.php','opening_balance_core.php','tg_native_currency.php','historical_bag_core.php','supplier_opening_core.php','accounts_posting_preview.php']:shutil.copy(ROOT/'api'/n,root/'api'/n)
  shutil.copy(ROOT/'pending_uploads.php',root/'pending_uploads.php')
- for helper in ['bag_read_scope.php','operations_scope.php','export_permission_policy.php','bag_transfers_store.php','bag_receipt_quantities.php','bag_transfer_core.php','bag_inventory_core.php']:shutil.copy(ROOT/'api'/helper,root/'api'/helper)
+ for helper in ['bag_read_scope.php','operations_scope.php','export_permission_policy.php','bag_transfers_store.php','bag_receipt_quantities.php','bag_transfer_core.php','bag_inventory_core.php','outside_bag_receipts_core.php','shipment_estimates_core.php']:shutil.copy(ROOT/'api'/helper,root/'api'/helper)
  shutil.copy(ROOT/'accounts/accounting_master_v1.json',root/'accounts/accounting_master_v1.json')
  (root/'auth_store.php').write_text('''<?php
  define('TT_DATA_DIR',__DIR__.'/data');function tt_ensure_data_dir(){}function tt_accounts_input(){return file_get_contents('php://input');}
@@ -117,5 +117,26 @@ with tempfile.TemporaryDirectory(prefix='bag-multi-bill-') as tmp:
   (root/'data/operations.json').write_text('{broken');snapshot=datafile.read_bytes()
   assert req({'action':'create_bill','poNo':'PO1','lineKey':'L1','bags':1,'ratePerBag':10,'sellerInvoice':'BROKEN','sellerInvoiceDate':'2026-10-16'})[0]==500
   assert snapshot==datafile.read_bytes()
+  # A saved B/L at the order's external delivery mill is sufficient evidence of the counted bags.
+  site='Outside Rice Mill'
+  cargo={'number':'ABCU1234567','location':site,'brand':'TEST','packing':'50 KG','bags':540,'date':'2026-10-10'}
+  outside={'contractRef':'CONTRACT','seller':'TTI','id':'LOT','kind':'lot',
+   'loadingPlan':{'allocations':[{'name':site,'type':'Ex-Mill','packIndex':0}]},
+   'bl':{'draftSaved':True,'containers':[cargo]}}
+  exports={'contracts':[{'ref':'CONTRACT','seller':'TTI','packingUnit':'KG','packings':[{'size':50,'brand':'TEST'}]}],
+   'shipments':[{'contractRef':'CONTRACT','seller':'TTI','bagOrders':[{'poNo':'PO1','supplier':'BAG SUPPLIER',
+    'issuedAt':'2026-10-01','lines':[{'brand':'TEST','size':50,'unit':'KG','type':'Non Woven'}]}]},outside]}
+  handoff={'id':11,'entity':'TTI','_ttBridge':'exports','poLineKey':'L1','poNo':'PO1','contractRef':'CONTRACT',
+   'supplier':'BAG SUPPLIER','brand':'TEST','mill':site,'ordered':550,'received':0}
+  fresh=json.loads(json.dumps(store));fresh['bagPurchaseOrders']['PO1']['lines'][0].update(orderedQty=550,receivedQty=0)
+  datafile.write_text(json.dumps(fresh))
+  (root/'data/operations.json').write_text(json.dumps({'values':{
+   'transtrade_export_v3_operational':json.dumps(exports),'tt30bags':json.dumps([handoff])}}))
+  physical=(root/'data/operations.json').read_bytes()
+  assert req()[1]['purchaseOrders'][0]['lines'][0]['receivedQty']==540
+  assert bill(540,'OUTSIDE-540')['status']=='Posted'
+  held= bill(1,'OUTSIDE-EXCESS')
+  assert not held['journalId'] and any('exceed actual bags received 540' in issue for issue in held['acceptanceIssues'])
+  assert (root/'data/operations.json').read_bytes()==physical
   print('PASS multi-route bills, cumulative excess hold, Director-only approval, replay, no invented receipts, short closure, keep-open, late bill and committed Mill evidence')
  finally:server.terminate();server.wait(timeout=5)
