@@ -16,14 +16,20 @@ function fe_exposure_container_weights(array $shipment,array $values,string $dat
     $raw=(array)($shipment['millActuals']??[]);
     if(!empty($shipment['bl']['draftSaved']))$raw=array_merge($raw,(array)($shipment['bl']['containers']??$shipment['bl']['rows']??[]));
     foreach(se_rows($values,'tt30ship') as $card){
-        if(($card['_ttShipmentId']??'')!==$shipment['id'])continue;
-        foreach((array)($card['containers']??[]) as $load)$raw[]=$load+['location'=>$card['millName']??$card['mill']??''];
+        if((($card['_ttShipmentId']??'')?:($card['shipmentId']??''))!==$shipment['id'])continue;
+        foreach((array)($card['containers']??[]) as $load)$raw[]=$load+['location'=>$card['millName']??$card['mill']??'',
+            'sourceLoadingGrossKg'=>strtoupper($load['commodity']??$card['commodity']??'RICE')==='CORN'?
+                ($load['cargoGrossKg']??$load['weight']??null):($load['weight']??$load['weighbridgeKg']??$load['cargoGrossKg']??null)];
     }
     $instructions=array_column(se_rows($values,'tt40exinstructions'),null,'id');
     foreach(se_rows($values,'tt35exload') as $load){
         $instruction=$instructions[$load['instructionId']??'']??[];
-        if(($load['shipmentId']??$instruction['shipmentId']??'')!==$shipment['id']||!se_active($load))continue;
-        $raw[]=$load+['location'=>$instruction['mill']??'','outside'=>true,'sourceSodaId'=>$instruction['sourceSodaId']??''];
+        $shipmentId=($load['shipmentId']??'')?:($instruction['shipmentId']??'');
+        if($shipmentId!==$shipment['id']||!se_active($load))continue;
+        // The native Ex-Mill report shows kg. The Exports gross can be a documentary calculation.
+        $raw[]=$load+['location'=>$instruction['mill']??'','outside'=>true,'sourceSodaId'=>$instruction['sourceSodaId']??'',
+            'sourceLoadingGrossKg'=>strtoupper($load['commodity']??$instruction['commodity']??'RICE')==='CORN'?
+                ($load['cargoGrossKg']??$load['kg']??null):($load['kg']??$load['cargoGrossKg']??null)];
     }
     $rows=[];
     foreach($raw as $r){
@@ -34,14 +40,18 @@ function fe_exposure_container_weights(array $shipment,array $values,string $dat
         if($on==='')$on=se_day($shipment['loadingPlan']['loadingDate']??$shipment['bl']['savedAt']??$shipment['bl']['date']??$shipment['commercial']['date']??'');
         if($on===''||$on>$date)continue;
         $location=trim((string)($r['location']??$r['millName']??''));
-        $gross=$r['cargoGrossKg']??$r['grossKg']??$r['weighbridgeKg']??$r['weight']??$r['kg']??0;
+        $originalGross=(float)($r['sourceLoadingGrossKg']??0);
+        $gross=$originalGross>0?$originalGross:($r['cargoGrossKg']??$r['grossKg']??$r['weighbridgeKg']??$r['weight']??$r['kg']??0);
         $net=$r['netKg']??$r['documentNetKg']??$r['millNetKg']??0;
         $outside=!empty($r['outside'])||!empty($r['outsideDealId'])||str_starts_with((string)($r['contributionId']??''),'EX|')||!empty($shipment['loadingPlan']['outsideDirect']);
         $soda=(string)($r['sourceSodaId']??'');$deal=(string)($r['outsideDealId']??'');
         $prior=$rows[$number]??null;
-        if(!$prior)$rows[$number]=['number'=>$number,'date'=>$on,'location'=>$location,'grossKg'=>(float)$gross,'netKg'=>(float)$net,'outside'=>$outside,'sourceSodaId'=>$soda,'outsideDealId'=>$deal];
+        if(!$prior)$rows[$number]=['number'=>$number,'date'=>$on,'location'=>$location,'grossKg'=>(float)$gross,'netKg'=>(float)$net,'outside'=>$outside,'sourceSodaId'=>$soda,'outsideDealId'=>$deal,'grossFromLoading'=>$originalGross>0];
         else {
-            if($prior['grossKg']<=0&&$gross>0)$rows[$number]['grossKg']=(float)$gross;
+            if($originalGross>0&&!$prior['grossFromLoading']){
+                $rows[$number]['grossKg']=$originalGross;
+                $rows[$number]['grossFromLoading']=true;
+            }elseif($prior['grossKg']<=0&&$gross>0)$rows[$number]['grossKg']=(float)$gross;
             if($prior['netKg']<=0&&$net>0)$rows[$number]['netKg']=(float)$net;
             if($prior['location']===''&&$location!=='')$rows[$number]['location']=$location;
             if($outside)$rows[$number]['outside']=true;

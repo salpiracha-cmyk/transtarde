@@ -78,9 +78,15 @@ $books['exporterDeals'][$khan['id']]['arrangement']='PARTNERSHIP_MARGIN';
 yes(!fe_exposure_rows($books,$root,[],'TTI',$exposureDate),'A combined final settlement replaces both estimates even when the final value differs');
 
 $al=['id'=>'AL-PURCHASE','entity'=>'TTI','party'=>'AL HARMAIN','supplierId'=>'AL','readyRoute'=>'EX_MILL','sodaDate'=>'2026-10-01','ratePerKg'=>105.];
-$alValues=['tt40exinstructions'=>[['id'=>'EXT','shipmentId'=>'LOT-X','sourceSodaId'=>'AL-PURCHASE','mill'=>'Al Harmain']], 'tt35exload'=>[['instructionId'=>'EXT','date'=>'2026-10-04','container'=>'KHIU100001-1','kg'=>27090]]];
+$alValues=['tt40exinstructions'=>[['id'=>'EXT','shipmentId'=>'LOT-X','sourceSodaId'=>'AL-PURCHASE','mill'=>'Al Harmain']], 'tt35exload'=>[['instructionId'=>'EXT','shipmentId'=>'','date'=>'2026-10-04','container'=>'KHIU100001-1','kg'=>27090,'cargoGrossKg'=>27070]]];
 $alRoot=$root;$alRoot['shipments'][0]['millActuals']=[];$alRoot['shipments'][0]['bl']=[];
 $alBooks=['purchaseSodas'=>[$al['id']=>$al]];
+$conflicting=$alRoot;
+$conflicting['shipments'][0]['millActuals']=[array_replace($cargo,['location'=>'Al Harmain','grossKg'=>27070])];
+$fromReport=fe_exposure_container_weights($conflicting['shipments'][0],$alValues,$exposureDate);
+yes(count($fromReport)===1&&$fromReport[0]['grossKg']===27090.&&$fromReport[0]['netKg']===27000.,'Original outside weighbridge reading wins over documentary gross while the documented net is preserved');
+$owned=fe_exposure_container_weights($conflicting['shipments'][0],['tt30ship'=>[['_ttShipmentId'=>'LOT-X','containers'=>[['container'=>'KHIU100001-1','weight'=>27100,'date'=>'2026-10-04']]]]],$exposureDate);
+yes(count($owned)===1&&$owned[0]['grossKg']===27100.&&$owned[0]['netKg']===27000.,'Own Mill gross estimates likewise use original loading weight');
 $rows=fe_exposure_rows($alBooks,$alRoot,$alValues,'TTI',$exposureDate);
 yes(count($rows)===1&&$rows[0]['party']==='AL HARMAIN','An explicitly linked purchase SODA identifies the supplier');
 near($rows[0]['amount'],-2844450,'Native purchase estimate uses saved weight and rate');
