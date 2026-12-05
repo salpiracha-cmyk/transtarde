@@ -30,13 +30,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') tt_release_read_session();
 ob_start();
 ?>
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transtrade Directors</title>
+<html lang="en" class="director-surface"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transtrade Directors</title>
 <style>
 :root{--navy:#102a46;--ink:#152134;--muted:#6f7a89;--line:#dde4eb;--soft:#f4f7fa;--card:#fff;--green:#147a5b;--amber:#a86b00;--red:#a93a34;--shadow:0 8px 28px rgba(19,40,65,.09)}*{box-sizing:border-box}body{margin:0;background:#eef2f6;color:var(--ink);font:14px/1.45 Arial,Helvetica,sans-serif}.top{height:68px;background:var(--navy);color:#fff;display:flex;align-items:center;padding:0 22px;gap:13px;position:sticky;top:0;z-index:30}.brand{width:40px;height:40px;border-radius:11px;background:#fff;color:var(--navy);display:grid;place-items:center;font-weight:900}.top b{letter-spacing:.6px}.top small{display:block;opacity:.72}.sp{flex:1}.power{width:34px;height:34px;border-radius:0;background:transparent;color:inherit;display:grid;place-items:center;text-decoration:none;font-size:18px;font-weight:900}.shell{max-width:1440px;margin:auto;padding:24px}.hero{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}.hero h1{margin:0 0 5px;font-size:29px}.hero p{margin:0;color:var(--muted)}.alertBadge{display:none;padding:8px 11px;border-radius:999px;background:#fff0ee;color:#9c2f28;font-weight:800}.alertBadge.on{display:inline-block}.homeGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin-top:20px}.tile{border:1px solid var(--line);background:#fff;border-radius:17px;padding:17px;min-height:145px;cursor:pointer;box-shadow:var(--shadow);text-align:left}.tile:hover{transform:translateY(-2px)}.ico{width:46px;height:46px;border-radius:13px;background:#edf3f8;display:grid;place-items:center;font-size:23px;margin-bottom:17px}.tile h3{margin:0 0 5px;font-size:15px}.tile p{margin:0;color:var(--muted);font-size:12px}.panel{margin-top:20px;background:#fff;border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);overflow:hidden}.panelHead{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:10px}.panelHead h2{margin:0}.panelHead p{margin:3px 0 0;color:var(--muted);font-size:12px}.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 11px;font-weight:800;cursor:pointer}.btn.primary{background:var(--navy);border-color:var(--navy);color:#fff}.hidden{display:none!important}#tgMasterRoot,#brokerageMasterRoot{min-height:150px}.homeAlerts{margin-top:18px}.alarm{padding:11px 13px;border-radius:11px;border:1px solid #ead29a;background:#fff8e8;margin-top:8px}.alarm.critical{border-color:#e0aaa6;background:#fff0ee;color:#8d2a24}.alarm b{display:block}.alarm small{display:block;margin-top:3px}.empty{color:var(--muted);padding:12px 0}@media(max-width:900px){.homeGrid{grid-template-columns:repeat(2,1fr)}}@media(max-width:560px){.shell{padding:14px}.homeGrid{grid-template-columns:1fr}.hero{display:block}.alertBadge{margin-top:12px}}
  .console{height:34px;padding:0 11px;border:1px solid #ffffff55;border-radius:9px;background:#ffffff12;color:#fff;display:inline-flex;align-items:center;text-decoration:none;font-weight:800}
  .directorSettings{margin-top:20px;border:1px solid #d8e2e7;border-radius:10px;padding:12px;background:#fff}.directorSettings>summary{font-weight:bold;cursor:pointer}.directorSettings .tile{min-height:115px}.directorSettings .ico{margin-bottom:8px}.homeGrid .tile{min-height:125px}.homeGrid .ico{margin-bottom:10px}
 a.tile{text-decoration:none;color:inherit}
-</style><link rel="stylesheet" href="daily-rates.css"><link rel="stylesheet" href="/brand-theme.css"><link rel="stylesheet" href="home.css">
+</style><link rel="stylesheet" href="daily-rates.css"><link rel="stylesheet" href="/brand-theme.css"><link rel="stylesheet" href="home.css"><link rel="stylesheet" href="workspace.css">
 <script>window.TT_DIRECTORS_ACCESS=<?=json_encode($access,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script></head>
 <body><header class="top"><div class="brand">TT</div><div><b>TRANSTRADE</b><small>Directors</small></div><div class="sp"></div><?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="console" href="/index.php?view=masters&amp;from=directors" title="Master Records">Master Records</a><?php endif; ?><?php if (($user['role'] ?? '') === 'Super Admin'): ?><a class="console" href="../index.php" title="Return to Control Centre">Console</a><?php elseif(count(tt_user_workspaces($user))>1): ?><a class="console" href="/staff-home.php" title="Your authorised workspaces">Home</a><?php endif; ?><div class="directorIdentity"><?=htmlspecialchars((string)($user['full_name']??''))?> · <?=htmlspecialchars((string)($user['role']??''))?></div><a class="power" href="../logout.php" title="Log out" aria-label="Log out">⏻</a></header>
 <main class="shell">
@@ -49,11 +49,12 @@ a.tile{text-decoration:none;color:inherit}
         <span id="tgAlertBadge" class="alertBadge"></span>
     </div>
     <?php if ($canSeeDaily || $canSeeFellowExporters): ?>
-    <nav class="directorPrimary" aria-label="Morning Overview and Fellow Exporter">
+    <nav class="directorPrimary" aria-label="Primary workspaces">
         <?php if ($canSeeDaily): ?>
-        <a class="tile" href="../accounts/business-reports.php?report=arp&amp;origin=directors"><div class="ico">☀</div><h3>ARP Morning Overview</h3><p>Group balances, SODAs, exports, loading and importer receivables.</p></a>
+        <a class="tile" href="../accounts/business-reports.php?report=arp&amp;origin=directors"><span class="ico" aria-hidden="true">☷</span><h3>ARP Morning Overview</h3><p>Group balances, SODAs, exports, loading and importer receivables.</p></a>
+        <a class="tile" href="../accounts/cash-flow.php?origin=directors"><span class="ico" aria-hidden="true">⇄</span><h3>Cash Flow</h3><p>Bank balances, receivables and payments due.</p></a>
         <?php endif; if ($canSeeFellowExporters): ?>
-        <a class="tile" href="exporter-trading.php"><div class="ico">↔</div><h3>Fellow-exporter SODAs</h3><p>Local ex-mill sales, shipment partnerships and their accounts.</p></a>
+        <a class="tile" href="exporter-trading.php"><span class="ico" aria-hidden="true">↔</span><h3>Fellow-exporter SODAs</h3><p>Local ex-mill sales, shipment partnerships and their accounts.</p></a>
         <?php endif; ?>
     </nav>
     <?php endif; ?>
@@ -77,10 +78,6 @@ a.tile{text-decoration:none;color:inherit}
                 <span class="ico" aria-hidden="true">▤</span>
                 <h3>Shipment Profit &amp; Loss</h3><p>Realization, goods cost and expenses by shipment.</p>
             </a>
-            <a class="tile directorReport directorReportCash" href="../accounts/cash-flow.php?origin=directors">
-                <span class="ico" aria-hidden="true">⇄</span>
-                <h3>Cash Flow</h3><p>Bank balances, receivables and payments due.</p>
-            </a>
             <a class="tile directorReport directorReportStock" href="../accounts/cash-flow.php?view=stock&amp;origin=directors">
                 <span class="ico" aria-hidden="true">MT</span>
                 <h3>Stock &amp; Commitments</h3><p>Stock on hand and outstanding purchases and sales.</p>
@@ -90,7 +87,7 @@ a.tile{text-decoration:none;color:inherit}
     </section>
     <?php endif; ?>
 
-    <div id="directorDailyRates" class="directorRateStrip"><div class="rateStripHead"><b>Daily rates</b><small>Loading saved rates…</small></div><div class="dailyRateCards"><div><span>USD / PKR</span><strong>—</strong></div><div><span>IRRI cash</span><strong>—</strong></div><div><span>IRRI udhaar</span><strong>—</strong></div><div><span>Broken rate</span><strong>—</strong></div></div></div>
+    <div id="directorDailyRates" class="directorRateStrip"><div class="rateStripHead"><b>Daily rates</b><small>Loading rates…</small></div><div class="dailyRateCards"><div><span>USD / PKR</span><strong>—</strong></div><div><span>IRRI cash</span><strong>—</strong></div><div><span>IRRI udhaar</span><strong>—</strong></div><div><span>Broken rate</span><strong>—</strong></div></div></div>
 <details class="directorSettings"><summary>Settings &amp; annual reviews</summary><div class="homeGrid" id="directorSettingsGrid">
 <?php if(far_permission($user,'Directors','View')): ?><button class="tile" type="button" id="openDirectorAssets"><div class="ico">▣</div><h3>Assets &amp; Investments</h3><p>Properties, company broker funds and share holdings.</p></button><?php endif; ?>
 <?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="tile" href="/index.php?view=masters&amp;master=business_parties&amp;from=directors"><div class="ico">FE</div><h3>Business Parties</h3><p>Add, edit and delete fellow-exporter parties.</p></a><?php endif; ?>
@@ -106,7 +103,7 @@ a.tile{text-decoration:none;color:inherit}
     <div class="directorAttentionGrid">
         <section class="homeAlerts">
             <h3>Bag and second-trip approvals</h3>
-            <button id="refreshBagApprovals" class="btn" type="button">Refresh approvals</button>
+            <button id="refreshBagApprovals" class="btn" type="button">Refresh</button>
             <div id="bagAcceptanceApprovals" class="empty">Loading…</div>
         </section>
         <section class="homeAlerts">
@@ -116,7 +113,7 @@ a.tile{text-decoration:none;color:inherit}
         <?php if ($canSeeFellowExporters): ?>
         <section class="homeAlerts">
             <h3>Shipment cost reviews</h3>
-            <button class="btn" id="refreshDirectorCostAlerts" type="button">Refresh cost reviews</button>
+            <button class="btn" id="refreshDirectorCostAlerts" type="button">Refresh</button>
             <div id="directorCostAlerts" class="empty">Loading cost reviews…</div>
         </section>
         <?php endif; ?>

@@ -21,6 +21,43 @@ function sop_party_name(array $line,array $meta=[]):string {
     foreach(['business_parties','export_customers'] as $type)foreach((array)(tt_list_masters()[$type]??[]) as $r){$v=(array)($r['values']??[]);$name=trim((string)($v[0]??''));if($name!==''&&($raw===(string)($r['id']??'')||$key($raw)===$key($name)||(!empty($v[1])&&$key($raw)===$key($v[1]))))$names[$name]=true;}
     return count($names)===1?(string)array_key_first($names):$raw;
 }
+/**
+ * Match a full existing bank/cash payment to one supplier opening credit.
+ * The original debit remains the payment of record.
+ */
+function sop_opening_payment(array $store,string $entity,string $account,string $party,string $post,float $amount):?array {
+    if($party===''||$post===''||$amount<=0||!in_array($account,['2110','2120','2130','2140','2190'],true))return null;
+    require_once __DIR__.'/accounts_ledger_visibility.php';
+    require_once __DIR__.'/accounts_reference.php';
+    $hidden=alv_hidden($store);
+    $matches=[];
+    foreach((array)($store['journals']??[]) as $id=>$journal){
+        $id=(string)$id;
+        if(($journal['entity']??'')!==$entity||!alv_posted($journal)||isset($hidden[$id])||
+           !empty($journal['reversedByPostId'])||!empty($journal['amendedByPostId'])||
+           !empty($journal['reversalOf'])||($id!==$post&&tt_accounts_public_post($store,$journal)!==$post)||
+           count((array)($journal['lines']??[]))!==2)continue;
+        $debit=false;$credit=false;
+        foreach($journal['lines'] as $line){
+            $code=(string)($line['account']??'');
+            $name=sop_party_name($line,(array)($journal['meta']??[]));
+            $debit=$debit||($code===$account&&strcasecmp(trim($name),trim($party))===0&&
+                abs((float)($line['debit']??0)-$amount)<.005&&(float)($line['credit']??0)<.005);
+            $credit=$credit||(in_array($code,['1110','1120'],true)&&
+                abs((float)($line['credit']??0)-$amount)<.005&&(float)($line['debit']??0)<.005);
+        }
+        if($credit&&$debit)$matches[$id]=$journal;
+    }
+    if(count($matches)!==1)return null;
+    $id=array_key_first($matches);
+    $payment=$matches[$id];
+    foreach((array)($store['supplierSettlements']??[]) as $settlement){
+        if(($settlement['journalId']??'')===$id&&!empty($settlement['allocations'])&&
+           !in_array($settlement['status']??'',['Reversed','Cancelled'],true))return null;
+    }
+    return ['id'=>$id,'publicPostId'=>tt_accounts_public_post($store,$payment),'date'=>$payment['date']];
+}
+
 /** Project saved creditor openings into payment choices; reads never create liabilities. */
 function sop_openings(array $s,string $entity):array {
     $rows=[];
@@ -34,6 +71,8 @@ function sop_openings(array $s,string $entity):array {
             $party=sop_party_name($l,(array)($j['meta']??[]));
             $amount=round((float)($l['credit']??0)-(float)($l['debit']??0),2);
             if($party===''||$amount<=.005)continue;
+            $linked=(string)($j['meta']['openingPaymentPostId']??'');
+            if($linked!==''&&sop_opening_payment($s,$entity,$account,$party,$linked,$amount))continue;
             // Carry-forward bills already expose their assigned part through the bill register.
             $native=round((float)($l['nativeCredit']??$amount)-(float)($l['nativeDebit']??0),2);$rate=$native>.005?$amount/$native:1;
             foreach((array)($s['carryForwardOpeningLinks']??[]) as $link)if(($link['journalId']??'')===$id&&(string)($link['lineIndex']??'')===(string)$index)$amount=round($amount-(float)($link['nativeAmount']??0)*$rate,2);

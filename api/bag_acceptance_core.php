@@ -67,7 +67,7 @@ function bqa_current_line(array $line,array $bill):array {
     $decode=static function(string $key)use($ops):array{$v=$ops['values'][$key]??[];if(is_string($v))$v=json_decode($v,true,512,JSON_THROW_ON_ERROR);return is_array($v)?$v:[];};
     require_once __DIR__.'/bag_inventory_core.php';$poSources=bti_po_sources($decode('transtrade_export_v3_operational'));
     $orders=$decode('tt30bags');$allReceipts=$decode('tt33bagreceipts');$movementState=$decode('tt41bagtransfers');$allDispositions=(array)($movementState['receiptDispositions']??[]);
-    $flags=['printing'=>false,'material'=>false,'quality'=>false,'tareMismatch'=>false,'exception'=>false];$found=false;$received=0;$measured=0.;$weight=0.;$keep=false;$evidence=[];$dispositionEvidence=[];$ids=[];
+    $flags=['printing'=>false,'material'=>false,'quality'=>false,'tareMismatch'=>false,'exception'=>false];$found=false;$received=0;$measured=0.;$weight=0.;$keep=false;$evidence=[];$dispositionEvidence=[];$ids=[];$returnTotal=0;
     foreach($orders as $order)if(is_array($order))$ids[(string)($order['id']??'')]=($ids[(string)($order['id']??'')]??0)+1;
     try { foreach($orders as $order){
         if(!is_array($order)||($order['_ttBridge']??'')!=='exports'||($order['poNo']??'')!==($bill['poNo']??'')||bqa_mill_line_key($order)!==($bill['lineKey']??''))continue;
@@ -99,7 +99,7 @@ function bqa_current_line(array $line,array $bill):array {
             foreach($position['events'] as $event)if($event['action']==='accept_corrected'&&(float)($event['actualTareGrams']??0)>0){$count=(int)$event['qty'];if($grams>0)$weight-=$count*$grams/1000;else $measured+=$count;$weight+=$count*(float)$event['actualTareGrams']/1000;}
             if(empty($r['bagReceiptVersion'])||$position['quarantinedQty']>0)foreach(['printing'=>'printingMismatch','material'=>'materialMismatch','quality'=>'qualityMismatch','tareMismatch'=>'tareMismatch'] as $out=>$in)$flags[$out]=$flags[$out]||!empty($r[$in]);
         }
-        $counter=bti_count($order['received']??null);if($counter===null||$returned>$counter)throw new DomainException('Actual receipt and supplier return quantities need reconciliation before billing.');$received+=$counter-$returned;
+        $counter=bti_count($order['received']??null);if($counter===null||$returned>$counter)throw new DomainException('Actual receipt and supplier return quantities need reconciliation before billing.');$received+=$counter-$returned;$returnTotal+=$returned;
         $evidence[]=['orderId'=>$id,'receipts'=>$receipts];array_push($dispositionEvidence,...$dispositions);if(!isset($line['agreedTareGrams']))$line['agreedTareGrams']=(float)($order['tare']??0);
     }
     } catch(DomainException $error) {
@@ -115,7 +115,7 @@ function bqa_current_line(array $line,array $bill):array {
     $loaded=$outside[$bill['entity']??''][$key]??[];
     if($loaded){
         $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d');
-        $linkedQty=min((int)($line['orderedQty']??0),obr_count($loaded,$today));
+        $linkedQty=max(0,obr_entitlement($loaded,$today,(int)($line['orderedQty']??0))-$returnTotal);
         $manual=(int)($line['receivedQty']??0);
         if($linkedQty>$manual){
             $line['receivedQty']=$linkedQty;

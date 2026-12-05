@@ -9,6 +9,12 @@ define('TT_DATA_DIR',__DIR__.'/data');define('TT_DB_HOST','');
 function tt_require_login(){return ['id'=>1,'username'=>'Fixture','role'=>($_GET['mode']??'')==='super'?'Super Admin':'Staff'];}
 function tt_user_can_module_action($u,$m,$i,$a){return ($_GET['mode']??'')!=='read'||$a==='View';}
 function tt_user_can_access_entity($u,$e,$a){return ($_GET['mode']??'')!=='limited'||$e!=='TG';}
+function tt_read_store(){return ['masters'=>['tg_currency_rates'=>[
+ ['values'=>['Estimate','TG-PREV','USD/AED','4','4','4','2026-09-01','2026-10-16','','AED','Active']],
+ ['values'=>['Estimate','TG-CURRENT','USD/AED','3.67','3.68','3.67','2026-09-01','','','AED','Active']],
+ ['values'=>['Estimate','TG-FUTURE','USD/AED','5','5','5','2026-10-18','','','AED','Active']],
+]]];}
+function tt_list_masters(){return [];}
 function tt_release_read_session(){}function tt_verify_csrf($v){return $v==='fixture';}function tt_accounts_input(){return $GLOBALS['fixtureBody'];}
 ''')
  (root/'runner.php').write_text("""<?php
@@ -62,6 +68,10 @@ $r=json_decode(stream_get_contents(STDIN),true);$_GET=$r['query'];$_SERVER['REQU
  assert not d['record']['sections']['daily']['data']['source']['financials']['pendingTgRemittances']['rows'],'New pending item rewrote historical saved source'
  latest=d['dailySource']['fingerprint'];status,d=req(save('daily',2,'fixture-pending-tg',sourceFingerprint=latest,data={'config':config},complete=True,reviewConfirmed=True,reason='Review pending confirmation'));assert status==422,d
  assert report.read_bytes()==saved and (bp.read_bytes(),op.read_bytes())==canonical,'Pending evidence changed books or completed report'
+ # Dedicated TG rates are outside the general master list. Use the rate effective on the report date.
+ books['directorMarketRates']={'2026-10-16':{'date':'2026-10-16','fx':282}};bp.write_text(json.dumps(books))
+ status,d=req();assert status==200,d
+ assert d['dailyRateDefaults']=={'USD':282,'AED':282/3.67},d['dailyRateDefaults']
  # Conflicting native loading routes cannot count a container twice or replace a saved report.
  load={'id':'LOAD1','container':'ABCD1234567','date':'2026-10-01','weight':20000}
  ops['values']['tt30ship']=json.dumps([{'id':'SHIP1','entity':'TTI','millName':'Fixture mill','contractRef':'TG/C1','containers':[load]}])

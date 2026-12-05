@@ -68,7 +68,7 @@ function tt_cr_loaded_estimate(array $lot,array $contract): ?array {
 }
 
 /** Read-only external buyer invoice register. Never read Customs or TG settlement values. */
-function tt_customer_receivables(array $store, array $root, array $entities, string $asOf='', bool $includeProvisional=false): array {
+function tt_customer_receivables(array $store, array $root, array $entities, string $asOf='', bool $includeProvisional=false, bool $includeClosed=false): array {
     $contracts=[];$customers=[];$rows=[];$candidateKeys=[];$issuedLots=[];$loadedLots=[];
     foreach((array)($root['customers']??[]) as $c)if(is_array($c))$customers[(string)($c['id']??'')]=(string)($c['name']??'');
     foreach((array)($root['contracts']??[]) as $c)if(is_array($c))$contracts[(string)($c['ref']??$c['id']??'')]=$c;
@@ -140,15 +140,16 @@ function tt_customer_receivables(array $store, array $root, array $entities, str
         if(!is_array($a)||($asOf!==''&&($a['applicationDate']??$a['date']??'')>$asOf)||in_array($a['status']??'',['Deleted','Reversed','Reversed for Amendment'],true))continue;
         $k=$candidateKeys[(string)($a['candidateId']??'')]??'';if(isset($rows[$k])&&$rows[$k]['entity']==='TG')$apply($k,(float)($a['amountNative']??0));
     }
-    $open=[];$drafts=[];$provisional=[];
+    $open=[];$drafts=[];$provisional=[];$issued=[];
     foreach($rows as $row){
         if($asOf!==''&&$row['date']>$asOf)continue;
         $row['amount']=max(0,round($row['invoiceAmount']-$row['received'],2));
         if(!empty($row['provisional'])){$row['status']='Provisional — invoice pending';$provisional[]=$row;continue;}
         $row['status']=$row['draft']?'Draft estimate':($row['pendingValuation']?'Carry-forward balance in invoice currency':($row['recognized']?'Recognized':'Issued — awaiting Accounts recognition'));
         if($row['draft']){$drafts[]=$row;continue;}
+        if($includeClosed)$issued[]=$row;
         if($row['amount']>.005)$open[]=$row;
     }
     usort($open,static fn($a,$b)=>strcmp($a['entity'],$b['entity'])?:strcmp($a['reference'],$b['reference']));
-    return ['rows'=>$open,'drafts'=>$drafts,'entities'=>$entities,'provisional'=>$provisional];
+    return ['rows'=>$open,'drafts'=>$drafts,'entities'=>$entities,'provisional'=>$provisional]+($includeClosed?['issued'=>$issued]:[]);
 }

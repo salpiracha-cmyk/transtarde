@@ -30,12 +30,12 @@ function obr_loading(array $raw,array $lot,array $contract,array $sites,string $
     if(!se_active($raw)||!empty($raw['partial'])||!empty($raw['_ttPartialActual'])||!empty($raw['_planned'])||
         !empty($raw['looseBulk'])||!empty($raw['_bagsSource']))return null;
     $number=strtoupper(preg_replace('/[^A-Z0-9]/i','',(string)($raw['number']??$raw['container']??$raw['containerNo']??'')));
-    $bags=bti_count($raw['bags']??null);
+    $bags=bti_count($raw['bags']??null)??0;
     $date=se_day($raw['loadingDate']??$raw['loadedDate']??$raw['date']??'')?:$day;
     $location=(string)($raw['location']??$raw['mill']??'');
     if($location===''&&count($sites)===1&&count((array)($lot['loadingPlan']['allocations']??[]))===1)$location=(string)reset($sites);
     $mill=se_key($location);
-    if(!preg_match('/^[A-Z]{4}\d{7}$/D',$number)||!$bags||$date===''||$mill===''||
+    if(!preg_match('/^[A-Z]{4}\d{7}$/D',$number)||(!$bags&&empty($raw['confirmedBL']))||$date===''||$mill===''||
         preg_match('/^(?:tti(?:rice)?mills?|transtrade(?:international)?ricemills?)/',$mill))return null;
     if(!isset($sites[$mill])&&empty($raw['outsideDealId'])&&empty($raw['nativeOutside'])&&
         !str_starts_with((string)($raw['contributionId']??''),'EX|'))return null;
@@ -53,11 +53,14 @@ function obr_loading(array $raw,array $lot,array $contract,array $sites,string $
 function obr_receipts(array $values):array {
     $root=se_rows($values,'transtrade_export_v3_operational');
     $contracts=array_column((array)($root['contracts']??[]),null,'ref');
-    $shipments=(array)($root['shipments']??[]);$orders=[];$companies=[];$millHandoffs=[];
+    $shipments=(array)($root['shipments']??[]);$orders=[];$companies=[];$millHandoffs=[];$lotsPerContract=[];
     foreach($shipments as $lot){
         if(($lot['kind']??'')!=='lot'||!se_active($lot))continue;
         $ref=$lot['contractRef']??'';$entity=obr_company($lot,$contracts[$ref]??[]);
-        if($ref!==''&&in_array($entity,['TTI','BRM'],true))$companies[$ref][$entity]=true;
+        if($ref!==''&&in_array($entity,['TTI','BRM'],true)){
+            $companies[$ref][$entity]=true;
+            if(!empty($lot['id']))$lotsPerContract[$entity.'|'.$ref][(string)$lot['id']]=true;
+        }
     }
     foreach(se_rows($values,'tt30bags') as $order){
         if(($order['_ttBridge']??'')!=='exports'||empty($order['poNo'])||!se_active($order))continue;
@@ -99,7 +102,7 @@ function obr_receipts(array $values):array {
             'packing'=>$instruction['packing']??'','nativeOutside'=>true,'instructionEntity'=>$instruction['entity']??'',
             'instructionContract'=>$instruction['contractRef']??''];
     }
-    $grouped=[];$warnings=[];$loadings=[];
+    $grouped=[];$warnings=[];$loadings=[];$lotPlans=[];
     foreach($shipments as $lot){
         if(($lot['kind']??'')!=='lot'||!se_active($lot)||empty($lot['id']))continue;
         $contract=$contracts[$lot['contractRef']??'']??[];
@@ -107,6 +110,12 @@ function obr_receipts(array $values):array {
         $entity=obr_company($lot,$contract);
         if(!in_array($entity,['TTI','BRM'],true))continue;
         $sites=obr_external_sites((array)($lot['loadingPlan']??[]));
+        $lotPlans[$entity.'|'.$lot['id']]=[
+            'expected'=>max(0,(int)($lot['containers']??0)),
+            'uniqueLot'=>count($lotsPerContract[$entity.'|'.$lot['contractRef']]??[])===1,
+            'uniqueSite'=>count((array)($lot['loadingPlan']['allocations']??[]))===1,
+            'confirmed'=>!empty($lot['completed'])||!empty($lot['millLoadingCompleted'])
+        ];
         $rows=(array)($lot['millActuals']??[]);
         foreach($external[$lot['id']]??[] as $raw){
             if(($raw['instructionEntity']!==''&&$raw['instructionEntity']!==$entity)||
@@ -114,7 +123,9 @@ function obr_receipts(array $values):array {
             $rows[]=$raw;
         }
         $bl=$lot['bl']??[];$blDate=se_day($bl['savedAt']??$bl['date']??$lot['commercial']['date']??'');
-        if(!empty($bl['draftSaved'])||!empty($bl['finalized']))array_push($rows,...(array)($bl['containers']??$bl['rows']??[]));
+        if(!empty($bl['draftSaved'])||!empty($bl['finalized'])){
+            foreach((array)($bl['containers']??$bl['rows']??[]) as $row)if(is_array($row))$rows[]=$row+['confirmedBL'=>true];
+        }
         foreach($rows as $raw)if(is_array($raw)){
             $loading=obr_loading($raw,$lot,$contract,$sites,$entity,$blDate);
             if(!$loading)continue;
@@ -123,19 +134,38 @@ function obr_receipts(array $values):array {
             $identity=implode('|',[$entity,$loading['contract'],$loading['millKey'],$loading['brand'],$loading['packingKg']]);
             $candidates=array_filter($orders[$identity]??[],static fn($issued)=>$issued<=$loading['date']);
             if(count($candidates)!==1){
-                $warnings[$id]='Review bag PO for';
+                if(empty($lot['completed']))$warnings[$id]='Review bag PO for';
                 continue;
             }
             $key=array_key_first($candidates);
+            if($loading['bags']>0)unset($grouped[$id][$key.'|0']);
+            elseif(array_filter($grouped[$id]??[],static fn($r)=>$r['key']===$key&&$r['bags']>0))continue;
             $grouped[$id][$key.'|'.$loading['bags']]??=['key'=>$key]+$loading;
         }
     }
-    $receipts=[];
+    $receipts=[];$byLot=[];
     foreach($grouped as $id=>$matches){
         if(count($matches)!==1){$warnings[$id]='Review conflicting outside-mill bag counts or PO lines for';continue;}
         $receipt=reset($matches);
         unset($warnings[$id]);
         $receipts[$receipt['entity']][$receipt['key']][]=$receipt;
+        $byLot[$receipt['entity'].'|'.$receipt['shipmentId']][$receipt['key']][]=$receipt;
+    }
+    foreach($byLot as $id=>$ordersForLot){
+        $plan=$lotPlans[$id];
+        if(!$plan['uniqueLot']||!$plan['uniqueSite']||count($ordersForLot)!==1)continue;
+        $rows=reset($ordersForLot);
+        $count=count($rows);
+        if($plan['expected']>0?$count!==$plan['expected']:!$plan['confirmed'])continue;
+        $key=array_key_first($ordersForLot);
+        $entity=$rows[0]['entity'];
+        $completedOn=max(array_column($rows,'date'));
+        foreach($receipts[$entity][$key] as &$receipt){
+            if($receipt['shipmentId']!==$rows[0]['shipmentId']||$receipt['date']!==$completedOn)continue;
+            $receipt['confirmsOrderedQuantity']=true;
+            break;
+        }
+        unset($receipt);
     }
     $byEntity=[];$review=[];
     foreach($warnings as $id=>$warning){
@@ -150,4 +180,12 @@ function obr_receipts(array $values):array {
 
 function obr_count(array $rows,string $to):int {
     return array_sum(array_column(array_filter($rows,static fn($r)=>$r['date']<=$to),'bags'));
+}
+
+/** A completed single-lot, single-mill PO can be accepted in full for Accounts.
+ * Remain on counted loading for partial or split delivery. No physical stock is created.
+ */
+function obr_entitlement(array $rows,string $to,int $ordered):int {
+    foreach($rows as $row)if($row['date']<=$to&&!empty($row['confirmsOrderedQuantity']))return $ordered;
+    return min($ordered,obr_count($rows,$to));
 }

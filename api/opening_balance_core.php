@@ -158,6 +158,17 @@ function job_post(array &$s, string $e, array $b, array $u): array {
         jvw_out(['ok'=>false,'error'=>'An opening balance already exists for this account / party and currency. Open Ledgers → Post ID Register and amend its existing Post ID instead of adding another B/F.','existing'=>$existing],409);
     }
     $note=jvw_text($b['note'] ?? '',400,'Details');$ref=jvw_text($b['reference'] ?? '',120,'Reference');jvw_duplicate($s,$e,$ref);
+    $paidPost=jvw_text($b['existingPaymentPostId']??'',100,'Existing payment Post ID');
+    $payment=null;
+    if($paidPost!==''){
+        if($side!=='Credit'||$currency!==$base)throw new DomainException('Link a company-currency supplier opening credit to its existing payment.');
+        $payment=sop_opening_payment($s,$e,$code,$party,$paidPost,$amount);
+        if(!$payment||$payment['date']<JOB_DATE)throw new DomainException('The selected Post ID must be an unallocated, active cash or bank payment for this supplier, account and exact amount.');
+        foreach($s['journals']??[] as $original){
+            if(empty($original['openingReversalId'])&&($original['meta']['openingPaymentPostId']??null)===$payment['publicPostId'])
+                throw new DomainException('This payment is already linked to an opening credit.');
+        }
+    }
     $narr='OPENING BALANCE B/F'.($note!==''?' — '.$note:'');
     $extra=['subledger'=>$party,'counterparty'=>$party,'memo'=>$narr,'currency'=>$currency,'nativeCurrency'=>$currency,'nativeDebit'=>$side==='Debit'?$native:0,'nativeCredit'=>$side==='Credit'?$native:0];
     if ($bank) $extra+=['bankAccountId'=>$bankId,'bankName'=>$bank['bankName'],'bankAccountTitle'=>$bank['accountTitle'],'bankDebit'=>$side==='Debit'?$native:0,'bankCredit'=>$side==='Credit'?$native:0,'rate'=>$rate];
@@ -167,8 +178,9 @@ function job_post(array &$s, string $e, array $b, array $u): array {
         ['account'=>JOB_CLEARING,'accountName'=>'Opening Balance Clearing','debit'=>$side==='Credit'?$amount:0,'credit'=>$side==='Debit'?$amount:0,'memo'=>$narr,'currency'=>$clearingCurrency,'nativeCurrency'=>$clearingCurrency,'nativeDebit'=>$side==='Credit'?$clearingNative:0,'nativeCredit'=>$side==='Debit'?$clearingNative:0]];
     $id=tt_next_post_id((array)$s['journals'],'Accounts','Journal',JOB_DATE);$now=gmdate('c');$by=(string)($u['full_name']??$u['username']??'Management');
     $s['journals'][$id]=['id'=>$id,'entity'=>$e,'date'=>JOB_DATE,'sourceType'=>'OPENING_BALANCE_BF','reference'=>$ref?:$id,'narration'=>$narr,'lines'=>$lines,'totalDebit'=>$amount,'totalCredit'=>$amount,'status'=>'Posted','meta'=>['openingBalance'=>true,'bankAccountId'=>$bankId,'openingAccount'=>$code,'openingParty'=>$party,'transactionCurrency'=>$currency,'openingRate'=>$rate],'createdAt'=>$now,'createdBy'=>$by,'userId'=>(int)($u['id']??0),'approvedAt'=>$now,'approvedBy'=>$by,'approvedByUserId'=>(int)($u['id']??0),'reversalOf'=>null];
+    if($payment)$s['journals'][$id]['meta']+=['openingPaymentPostId'=>$payment['publicPostId'],'openingPaymentJournalId'=>$payment['id']];
     $draft=jvw_next((array)$s['jvDrafts'],'JVD');$s['jvDrafts'][$draft]=$s['journals'][$id];$s['jvDrafts'][$draft]['id']=$draft;$s['jvDrafts'][$draft]['journalId']=$id;$s['jvDrafts'][$draft]['openingBalance']=true;$s['jvDrafts'][$draft]['updatedAt']=$now;
-    return ['journalId'=>$id,'jvId'=>$draft,'status'=>'Posted'];
+    return ['journalId'=>$id,'jvId'=>$draft,'status'=>'Posted']+($payment?['settledBy'=>$payment['publicPostId']]:[]);
 }
 function job_action(array &$s, string $e, array $b, array $u): array {
     job_access($u,$e,true);$action=(string)$b['action'];

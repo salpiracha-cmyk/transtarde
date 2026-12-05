@@ -39,6 +39,6 @@ function dcd_save_packing(array &$s,array $b,array $u,string $today):array {
 /** Estimate conversion only, using the explicitly saved TG USD/AED control. */
 function dcd_group_rates(array $state,string $date):array {
     $r=dcd_rates($state,$date);if(!$r||empty($r['fx']))return [];$out=['USD'=>(float)$r['fx']];$best=null;
-    foreach((array)(tt_list_masters()['tg_currency_rates']??[]) as $row){$v=(array)($row['values']??[]);if(($v[10]??'')==='Active'&&($v[6]??'')<=$date&&(($v[7]??'')===''||$v[7]>=$date)&&is_numeric($v[3]??null)&&(float)$v[3]>0&&(!$best||($v[6]??'')>($best[6]??'')))$best=$v;}
+    foreach((array)(tt_read_store()['masters']['tg_currency_rates']??[]) as $row){$v=(array)($row['values']??[]);if(($v[10]??'')==='Active'&&($v[6]??'')<=$date&&(($v[7]??'')===''||$v[7]>=$date)&&is_numeric($v[3]??null)&&(float)$v[3]>0&&(!$best||($v[6]??'')>($best[6]??'')))$best=$v;}
     if($best)$out['AED']=$out['USD']/(float)$best[3];return $out;
 }

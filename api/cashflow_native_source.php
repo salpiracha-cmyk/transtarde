@@ -33,7 +33,16 @@ function cfn_receivable_line(array $state,array $j,array $line,int|string $index
     elseif(count(array_filter((array)$j['lines'],static fn($l)=>($l['account']??'')==='1210'))>1)$line['_cashflowNativeUnavailable']=true;
     return $line;
 }
-function cfn_source(array $source,array $state,string $date,array $masters):array {
+function cfn_invoice_covered(array $journal,array $line,array $parent,array $invoices):bool {
+    if(($line['account']??'')!=='1210')return false;
+    $entity=$journal['entity']??'';
+    $meta=$journal['meta']??[];
+    $candidate=(string)($line['candidateId']??$line['sourceCandidateId']??$meta['candidateId']??$meta['sourceCandidateId']??'');
+    if($candidate!=='')return isset($invoices['candidates'][$entity][$candidate]);
+    return isset($invoices['journals'][$entity][$journal['id']??''])||
+           isset($invoices['journals'][$entity][$parent['id']??'']);
+}
+function cfn_source(array $source,array $state,string $date,array $masters,array $invoices=[]):array {
     $bases=array_column($source['rows'],null,'id');$native=[];$warnings=[];
     $bankCurrencies=[];foreach($masters as $master){$v=array_values((array)($master['values']??[]));$bankCurrencies[(string)($master['id']??'')]=strtoupper((string)($v[7]??''));}
     foreach((array)($state['journals']??[]) as $postId=>$j){
@@ -41,6 +50,7 @@ function cfn_source(array $source,array $state,string $date,array $masters):arra
         $parent=$state['journals'][$j['reversalOf']??'']??[];
         $sourceType=$j['meta']['originalSourceType']??$parent['meta']['originalSourceType']??$parent['sourceType']??$j['sourceType']??'';
         foreach((array)($j['lines']??[]) as $lineIndex=>$line){
+            if(cfn_invoice_covered($j,$line,$parent,$invoices))continue;
             // Asset instalments affect bank cash. Their restricted asset control
             // is not an unallocated supplier advance or a second cash outflow.
             if(($line['account']??'')==='2140'&&in_array($sourceType,['ASSET_PURCHASE','ASSET_PAYMENT'],true))continue;
