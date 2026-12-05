@@ -81,30 +81,6 @@ function fe_exposure_native_payables(array $books,array $lot,string $entity,stri
     return $out;
 }
 
-/** Use the original lifting party on both sides of the Goods Received Not Invoiced control. */
-function fe_exposure_grni_party(array $books,array $journal):string {
-    $meta=$journal['meta']??[];
-    $type=$journal['sourceType']??'';
-    if(in_array($type,['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL'],true)&&!empty($meta['shipmentId'])){
-        return trim((string)(($meta['supplier']??'')?:($meta['party']??'')));
-    }
-    if(($meta['originalSourceType']??$type)!=='COMMODITY_BILL_VERIFIED')return '';
-    $bill=$books['commodityBills'][$meta['billId']??'']??[];
-    $allocations=(array)($bill['receiptAllocations']??$meta['receiptAllocations']??[]);
-    $party='';
-    foreach($allocations as $allocation){
-        if(($allocation['component']??'')==='BROKERAGE')continue;
-        $event=$books['events'][$allocation['eventId']??'']??[];
-        $receipt=$books['journals'][$event['journalId']??'']??[];
-        if(($receipt['entity']??'')!==($journal['entity']??'')||($receipt['sourceType']??'')!=='EX_MILL_PURCHASE_LIABILITY'||
-            ($receipt['meta']['sourceKey']??'')!==($allocation['sourceKey']??null))return '';
-        $name=fe_exposure_grni_party($books,$receipt);
-        if($name===''||($party!==''&&fe_exposure_party_key($name)!==fe_exposure_party_key($party)))return '';
-        $party=$name;
-    }
-    return $party;
-}
-
 function fe_exposure_linked_rice_bills(array $books,array $deal,array $lot,string $date):array {
     $kg=0.;$value=0.;$unknown=false;
     foreach((array)($books['supplierBills']??[]) as $bill){

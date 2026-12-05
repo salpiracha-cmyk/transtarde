@@ -15,8 +15,7 @@ function cfp_books(array $state,array $masters):array {
             $party=cfp_name($line);$candidate=$state['exportCandidates'][(string)($line['candidateId']??$line['sourceCandidateId']??$meta['candidateId']??'')]??[];
             $bill=$state['commodityBills'][(string)($line['billId']??$meta['billId']??'')]??[];
             if($code==='2210'&&in_array($meta['originalSourceType']??$j['sourceType']??'',['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL','COMMODITY_BILL_VERIFIED'],true)){
-                require_once __DIR__.'/fellow_exporter_exposure.php';
-                $party=fe_exposure_grni_party($state,$j)?:$party;
+                $party=alv_exmill_grni_party($state,$j)?:$party;
             }
             if($party===''&&in_array($meta['originalSourceType']??$j['sourceType']??'',['COMMODITY_BILL_VERIFIED'],true))$party=trim((string)(in_array($code,['2110','2210'],true)?($bill['relationshipName']??$meta['relationshipName']??''):($code==='2120'?($bill['broker']??$meta['broker']??''):'')));
             if($party===''&&$code==='1210')$party=cfp_name($candidate)?:cfp_name((array)($candidate['meta']??[]));

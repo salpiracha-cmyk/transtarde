@@ -35,6 +35,9 @@ function alb_party_key(string $value): string {
     $value=trim((string)preg_replace('/\s+/u',' ',$value));
     return function_exists('mb_strtolower')?mb_strtolower($value,'UTF-8'):strtolower($value);
 }
+function alb_fellow_key(string $name):string {
+    return strtolower((string)preg_replace('/[^\p{L}\p{N}]/u','',$name));
+}
 function alb_party_name(array $row): string {
     foreach(['supplier','broker','customer','counterparty','party','vendor','subledger','person'] as $field){
         $value=trim((string)($row[$field]??''));if($value!=='')return $value;
@@ -111,7 +114,8 @@ foreach(['settlement_policy_v1.json','export_realization_policy_v1.json'] as $po
 }
 foreach($catalog as $code=>$name)$catalog[$code]=sac_account_display_name((string)$code,$entity,(string)$name);
 $file=TT_DATA_DIR.'/accounts.json';
-$store=tt_fi_advice_project(tt_fi_advice_read_json($file),tt_fi_advice_root());
+$ledgerExports=tt_fi_advice_root();
+$store=tt_fi_advice_project(tt_fi_advice_read_json($file),$ledgerExports);
 if($workflowRegister){$store=acr_project($user,$store,true);if($postEntries)$catalog=['POSTS'=>'Post ID Register'];$partyAliases=[];$partyNames=[];}
 if($entity==='TG'){ $usedCodes=[];foreach((array)($store['journals']??[]) as $j)if(($j['entity']??'')==='TG')foreach((array)($j['lines']??[]) as $l)$usedCodes[(string)($l['account']??'')]=true;foreach($catalog as $code=>$name)if((str_starts_with((string)$code,'FAM-')||str_starts_with((string)$code,'REIMB-')||(string)$code==='6910')&&!isset($usedCodes[$code]))unset($catalog[$code]); }
 $directorMembers=[];foreach(['MILL_STAFF'=>'Mill salaries','OFFICE_STAFF'=>'Office salaries','HOME_STAFF'=>'Household staff salaries','DIRECTOR_REMUNERATION'=>'Directors remuneration'] as $key=>$label)if($entity!=='TG'||$key==='OFFICE_STAFF')$catalog['SALARY_COST|'.$key]='Salary expense · '.$label;
@@ -129,7 +133,7 @@ foreach((array)($store['salaryMasters']??[]) as $id=>$person){
 foreach($directorMembers as $group=>$members)$catalog['DIRECTOR|'.$group]='Director accounts · '.ucwords(strtolower($group)).' · Combined';
 if($payrollId!=='')$payrollIds=[$payrollId=>true];elseif($directorGroup!=='')$payrollIds=$directorMembers[$directorGroup]??[];
 $invoiceRegister=(!$workflowRegister||acr_icon($user,['customer']))&&$category==='party'&&$serviceGroup===''
-    ?tt_customer_receivables($store,tt_fi_advice_root(),[$entity],$to,true):['rows'=>[],'provisional'=>[]];
+    ?tt_customer_receivables($store,$ledgerExports,[$entity],$to,true):['rows'=>[],'provisional'=>[]];
 $partyInvoices=[];$invoiceTotals=[];$provisionalTotals=[];
 foreach(array_merge($invoiceRegister['rows'],$invoiceRegister['provisional']) as $invoice){
     $name=$partyNames[$invoice['label']]??$partyNames[alb_party_key($invoice['label'])]??$invoice['label'];
@@ -287,8 +291,7 @@ foreach($journals as $journal){
             if(!isset($partyAccounts[$code]))continue;
             $explicitParty=alb_party_name($line);
             if($code==='2210'&&($outsideAccrual||($meta['originalSourceType']??$journal['sourceType']??'')==='COMMODITY_BILL_VERIFIED')){
-                require_once __DIR__.'/fellow_exporter_exposure.php';
-                $explicitParty=fe_exposure_grni_party($store,$journal)?:$explicitParty;
+                $explicitParty=alv_exmill_grni_party($store,$journal)?:$explicitParty;
             }
             if($code==='2210'&&$explicitParty==='')continue;
             $commodityBill=(array)($store['commodityBills'][(string)($meta['billId']??'')]??[]);
@@ -352,11 +355,25 @@ foreach($journals as $journal){
     }
 }
 $hasExporterEstimates=false;$unpricedExporterEstimates=0;
-if(!$workflowRegister&&in_array($entity,['TTI','BRM'],true)&&in_array($category,['party','customer','supplier'],true)&&$party!==''){
-    require_once __DIR__.'/fellow_exporter_exposure.php';
-    $partyKey=fe_exposure_party_key($party);
-    foreach(fe_exposure_rows($store,tt_fi_advice_root(),se_read_values(),$entity,$to) as $estimate){
-        if(fe_exposure_party_key($estimate['party'])!==$partyKey)continue;
+if(!$workflowRegister&&in_array($entity,['TTI','BRM'],true)&&in_array($category,['party','customer','supplier'],true)&&$party!==''&&$serviceGroup===''){
+    $partyKey=alb_fellow_key($party);$eligible=false;
+    foreach((array)($store['exporterDeals']??[]) as $deal){
+        if(($deal['entity']??'')===$entity&&in_array($deal['arrangement']??'',['EX_MILL','PARTNERSHIP','PARTNERSHIP_MARGIN','MARGIN'],true)&&
+            alb_fellow_key((string)($deal['party']??''))===$partyKey){$eligible=true;break;}
+    }
+    foreach(['purchaseSodas','purchaseSodasV2'] as $key)foreach((array)($store[$key]??[]) as $deal){
+        if(($deal['entity']??'')===$entity&&($deal['readyRoute']??'')==='EX_MILL'&&alb_fellow_key((string)($deal['party']??''))===$partyKey){$eligible=true;break 2;}
+    }
+    foreach((array)($partyMasters['business_parties']??[]) as $master){
+        if(preg_match('/\b(?:fellow exporter|exporter)\b/i',(string)($master['values'][2]??''))&&alb_fellow_key((string)($master['values'][0]??''))===$partyKey){$eligible=true;break;}
+    }
+    $estimates=[];
+    if($eligible){
+        require_once __DIR__.'/fellow_exporter_exposure.php';
+        $estimates=fe_exposure_rows($store,$ledgerExports,se_read_values(),$entity,$to);
+    }
+    foreach($estimates as $estimate){
+        if(alb_fellow_key($estimate['party'])!==$partyKey)continue;
         $n=$estimate['amount'];$code=$n!==null&&$n>0?'1230':'2140';
         if(($account!==''&&$account!==$code)||($category==='customer'&&$code!=='1230')||($category==='supplier'&&$code!=='2140'))continue;
         $parties[$party]=true;$hasExporterEstimates=true;

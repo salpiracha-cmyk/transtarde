@@ -90,7 +90,7 @@ yes(!fe_exposure_rows($alBooks,$alRoot,$alValues,'TTI',$exposureDate),'The alrea
 $alBooks['events']['EV']=['journalId'=>'PJ'];
 $alBooks['commodityBills']['B']=['receiptAllocations'=>[['eventId'=>'EV','sourceKey'=>'P-LOAD','provisionalAmount'=>2844450]]];
 $finalBill=['entity'=>'TTI','sourceType'=>'COMMODITY_BILL_VERIFIED','meta'=>['billId'=>'B']];
-yes(fe_exposure_grni_party($alBooks,$finalBill)==='AL HARMAIN','Final GRNI clearing uses the same party as the original outside lifting');
+yes(alv_exmill_grni_party($alBooks,$finalBill)==='AL HARMAIN','Final GRNI clearing uses the same party as the original outside lifting');
 $before=serialize($source['rows']);$row=array_values(array_filter($source['rows'],static fn($r)=>empty($r['excluded'])))[0];
 $edited=gm_cashflow_review($source['rows'],[$row['id']=>['stamp'=>gm_cashflow_stamp($row),'amount'=>'1000','reason'=>'Management timing estimate','due'=>'2026-10-06']],false);
 yes(serialize($source['rows'])===$before,'Cash Flow override leaves source figures intact');
