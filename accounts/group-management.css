@@ -3,3 +3,13 @@
 [data-daily-bucket]{min-width:0;margin:18px 0;padding:15px;border:1px solid #c3d0db;border-radius:8px}[data-daily-bucket] .review{overflow-wrap:anywhere}[data-daily-sale]{padding:8px 0;border-bottom:1px solid #dce5eb}[data-daily-sale-fields]{padding:0 12px 12px}[data-daily-sale-fields]>label:not(.review){margin:10px 0}
 
 .cashPkrTable .cashNumber{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.cashPkrTable tfoot{background:#e8f3ee;font-weight:bold}.cashPkrTable td:first-child{min-width:70px}.cashRateLabel{min-width:140px}.cashRateLabel span{font-size:12px;color:#526879}.cashRateLabel input{width:145px;min-width:120px}.cashSection{margin:20px 0}.cashPkrTable [aria-invalid=true]{outline:2px solid #bd4949}
+
+main,#gmEditor,#gmSources,#gmSummary{min-width:0}
+.tableWrap{max-width:100%}
+@media(max-width:600px){
+ header{gap:8px;padding:12px}
+ header nav{gap:8px;min-width:0}
+ header nav span{overflow-wrap:anywhere}
+ main{width:auto;max-width:calc(100% - 16px)}
+ .toolbar>*{min-width:0;max-width:100%}
+}

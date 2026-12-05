@@ -32,6 +32,9 @@ try {
         $result=ss_report($books,$ops,$root,$date,gm_text($_GET['shipment']??'',200),($_GET['goods']??'1')==='1',gm_text($_GET['costing']??'',200),$rates);
         if($write&&!$result['statement'])throw new DomainException('Choose a shipment before saving.');
         if($result['statement']){
+            require_once __DIR__.'/shipment_estimates_core.php';
+            $lot=array_column($root['shipments'],null,'id')[$result['statement']['shipment']['id']];
+            $result['statement']['loadingDocuments']=br_loading_documents($lot,$ops['values'],$date);
             require_once __DIR__.'/shipment_pnl_working_core.php';
             $source=pnl_source($result['statement'],$books,$root,$ops['values']);
             $file=TT_DATA_DIR.'/shipment-pnl-working.json';

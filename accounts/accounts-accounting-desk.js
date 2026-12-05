@@ -60,7 +60,7 @@
       {title:'Sales Tax & Refund', note:'Monthly return and refund files with payment tracing', special:'sales-tax'},
       {title:'Expenses by Type / Recipient',special:'expense-report'}, {title:'Vehicle / Asset Costs',special:'vehicle-report'}, {title:'Withholding Tax Report', special:'withholding-report'}, {title:'Trial Balance', native:'reports', find:'Trial Balance'}, {title:'Profit & Loss', native:'reports', find:'Profit'},
       {title:'Balance Sheet', native:'reports', find:'Balance Sheet'}, {title:'Receivables / Payables', native:'reports', find:'Receivables'},
-      {title:'Shipment Profitability', native:'reports', find:'Shipment'},
+      {title:'Posted Shipment Contribution', native:'reports', find:'Shipment'},
       {title:'Commodity & Local Sales', native:'reports', find:'Commodity'}
     ]}
   ];
@@ -173,8 +173,8 @@
       #ttAccountingDesk .tt-summary small{font-size:12px}
       #ttAccountingDesk .tt-desk-main>section{margin-bottom:10px}
       .tt-home-activity{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-      .tt-home-activity>section{min-width:0;background:#fff;border:1px solid #dfe5ea;border-radius:12px;overflow:hidden}
-      .tt-home-activity .tt-work-head{min-height:46px;padding:8px 12px}
+      .tt-home-activity>section,.tt-home-activity>details{min-width:0;background:#fff;border:1px solid #dfe5ea;border-radius:12px;overflow:hidden}
+      .tt-home-activity #ttPendingWork{align-self:start}.tt-home-activity #ttPendingWork summary{padding:12px;cursor:pointer;font-weight:700}.tt-home-activity .tt-work-head{min-height:46px;padding:8px 12px}
       .tt-home-activity .tt-recent-scroll,.tt-home-activity .tt-queue{height:clamp(160px,24vh,260px);overflow:auto;overscroll-behavior:contain}
       .tt-home-activity .tt-queue{padding:0 12px}
       .tt-home-activity .tt-recent-row{grid-template-columns:78px 116px minmax(90px,1fr) 110px;height:66px;gap:8px;padding:8px;font-size:12px}
@@ -371,7 +371,7 @@
           <div class="tt-position" id="ttSummaryCards"><button class="tt-summary"><small>Bank Balance</small><b>Loading…</b></button><button class="tt-summary"><small>Commodity Bills Due</small><b>Loading…</b></button><button class="tt-summary"><small>Local Receivables</small><b>Loading…</b></button><button class="tt-summary"><small>Customer / Export Receivables</small><b>Loading…</b></button></div>
         </section>
         <section id="ttDeskWork"></section>
-        <div class="tt-home-activity"><section id="ttRecentSection"><div class="tt-work-head"><h2>Recent Transactions</h2><button type="button" class="btn" id="ttRecentRefresh">Refresh</button></div><div id="ttRecentTransactions" class="tt-recent-scroll" role="region" aria-label="Recent transactions" tabindex="0">Loading transactions…</div></section><section id="ttPendingWork"><div class="tt-work-head"><h2 id="ttPendingCount">Pending Work</h2><button type="button" class="btn" id="ttPendingRefresh" aria-label="Refresh pending work">Refresh</button></div><p id="ttPendingError" role="alert" hidden></p><div class="tt-queue" id="ttAttentionQueue" role="region" aria-label="Pending work" tabindex="0"></div></section></div>
+        <div class="tt-home-activity"><section id="ttRecentSection"><div class="tt-work-head"><h2>Recent Transactions</h2><button type="button" class="btn" id="ttRecentRefresh">Refresh</button></div><div id="ttRecentTransactions" class="tt-recent-scroll" role="region" aria-label="Recent transactions" tabindex="0">Loading transactions…</div></section><details id="ttPendingWork" hidden><summary id="ttPendingCount">Pending Work</summary><div class="tt-work-head"><button type="button" class="btn" id="ttPendingRefresh" aria-label="Refresh pending work">Refresh</button></div><p id="ttPendingError" role="alert" hidden></p><div class="tt-queue" id="ttAttentionQueue" role="region" aria-label="Pending work" tabindex="0"></div></details></div>
       </div>
     </div>`;
 
@@ -525,7 +525,7 @@
        qa('[data-summary]',host).forEach(button=>button.onclick=()=>{const key=button.dataset.summary;if(key==='bank')launch({native:'bank'});else if(key==='due')showArea('routine');else if(key==='commodity'){if(entity()!=='TG')window.TT_PAYMENT_PLANS?.choose?.();else launch({native:'payables'});}else if(key==='export')openCustomerReceivables(data.customerReceivables);else launch({native:'receivables'});});
       if(queue){
         const rows=data.attention||[],error=q('#ttPendingError');
-        q('#ttPendingWork').hidden=false;
+        q('#ttPendingWork').hidden=!rows.length;
         q('#ttPendingCount').textContent='Pending Work ('+rows.length+')';
         error.hidden=true;
         queue.innerHTML=rows.length?rows.map((row,i)=>`<div class="tt-queue-row">

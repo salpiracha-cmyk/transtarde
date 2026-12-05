@@ -15,9 +15,10 @@ function tt_release_read_session(){}function tt_verify_csrf($v){return $v==='fix
  (root/'runner.php').write_text("""<?php
 $r=json_decode(stream_get_contents(STDIN),true);$_GET=$r['query'];$_SERVER['REQUEST_METHOD']=$r['body']===null?'GET':'POST';$GLOBALS['fixtureBody']=json_encode($r['body']);register_shutdown_function(function(){fwrite(STDERR,'STATUS:'.(http_response_code()?:200));});require __DIR__.'/api/group_management.php';
 """)
- def req(body=None,mode='all',kind='CASHFLOW',origin='accounts',postId=None,date='2026-10-17'):
+ def req(body=None,mode='all',kind='CASHFLOW',origin='accounts',postId=None,date='2026-10-17',worksheet=False):
   query={'kind':kind,'date':date,'mode':mode,'origin':origin};data=None if body is None else {'csrf':'fixture','kind':kind,'date':date,**body}
   if postId is not None:query['postId']=postId
+  if worksheet:query['worksheet']='1'
   r=subprocess.run(['php',str(root/'runner.php')],input=json.dumps({'query':query,'body':data}),text=True,capture_output=True,check=True)
   return int(r.stderr.rsplit('STATUS:',1)[1]),json.loads(r.stdout)
  def save(section,version=0,requestKey='fixture-save-001',**extra):return {'action':'save-section','section':section,'version':version,'requestKey':requestKey,**extra}
@@ -71,4 +72,34 @@ $r=json_decode(stream_get_contents(STDIN),true);$_GET=$r['query'];$_SERVER['REQU
   frozen_report=(root/'data/group-management.json').read_bytes();status,d=req(date='2026-10-18');assert status==200 and d['record']['cashflowComparison']==comparison and (root/'data/group-management.json').read_bytes()==frozen_report
   assert path.read_bytes()==before,'Comparison must not create journal entries'
   print('PASS shared group report GET zero writes; own atomic store; row persistence, section conflicts, permission/CSRF checks, duplicate protection and original books unchanged')
+  assessment_date='2026-02-19'
+  report_path=root/'data/group-management.json'
+  saved=json.loads(report_path.read_text())
+  saved['groupManagementRecords']['DAILY|'+assessment_date]={'kind':'DAILY','date':assessment_date,'sections':{
+   'daily':{'complete':True,'version':1,'data':{'cashOnly':True,'source':{'financials':{
+    'cashflowBasis':'PARTY_V2','rows':[{'label':'Bank','account':'1110','entity':'TTI','currency':'PKR','amount':100000}]
+   }}}}
+  }}
+  report_path.write_text(json.dumps(saved))
+  opening=report_path.read_bytes()
+  def annual(body=None,mode='all',selected=assessment_date,origin='directors',worksheet=True):
+   return req(body,mode=mode,kind='ZAKAT',date=selected,origin=origin,worksheet=worksheet)
+  code,p=annual();assert code==200 and p['source']['cash']['amountPKR']==100000,p
+  assert report_path.read_bytes()==opening
+  post={'action':'post-zakat-sheet','requestKey':'worksheet-fixture-001','version':0,'sourceStamp':p['source']['stamp'],
+   'hijriYear':'1447','ramadanDateConfirmed':True,'rows':[
+    {'id':'MANUAL-LOAN','type':'LOAN','sign':'+','label':'Personal loan','currency':'PKR','amount':20000}
+   ]}
+  assert annual(post,mode='limited')[0]==403
+  assert annual(post,mode='read')[0]==403
+  assert annual({**post,'sourceStamp':'changed'})[0]==409
+  code,p=annual(post);assert code==200 and p['summary']['controlLedger']['annualDebitPKR']==3000,p
+  completed=report_path.read_bytes()
+  assert annual(post,origin='accounts')[0]==200,'Both origins see the same assessment and deduplicate'
+  assert report_path.read_bytes()==completed
+  assert annual({**post,'requestKey':'worksheet-fixture-002'})[0]==409
+  assert annual(save('header',1),worksheet=False)[0]==422
+  assert path.read_bytes()==before,'Posting the annual worksheet must preserve company books'
+  print('PASS Annual Zakat endpoint permissions, one assessment, duplicate/revision checks and original books unchanged')
+
  finally:pass

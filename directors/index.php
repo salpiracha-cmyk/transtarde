@@ -17,6 +17,7 @@ $access=[
 ];
 $canSeeDaily = gm_permission($user, 'DAILY', 'View', 'Directors');
 $canSeeCosting = dt_cost_permission($user);
+$canSeeZakat = gm_permission($user,'ZAKAT','View','Directors');
 $canSeeFellowExporters = dt_permission($user);
 $canSeeMillPerformance = false;
 foreach (['TTI', 'BRM'] as $entity) {
@@ -59,7 +60,7 @@ a.tile{text-decoration:none;color:inherit}
     </nav>
     <?php endif; ?>
 
-    <?php if ($canSeeDaily || $canSeeCosting || $canSeeMillPerformance): ?>
+    <?php if ($canSeeDaily || $canSeeCosting || $canSeeMillPerformance || $canSeeZakat): ?>
     <section class="directorReports" aria-labelledby="directorReportsHeading">
         <h2 id="directorReportsHeading">Reports &amp; costing</h2>
         <nav class="homeGrid" id="directorMainGrid" aria-labelledby="directorReportsHeading">
@@ -82,6 +83,11 @@ a.tile{text-decoration:none;color:inherit}
                 <span class="ico" aria-hidden="true">MT</span>
                 <h3>Stock &amp; Commitments</h3><p>Stock on hand and outstanding purchases and sales.</p>
             </a>
+            <?php endif; if ($canSeeZakat): ?>
+            <a class="tile directorReport" href="../accounts/group-management.php?kind=ZAKAT&amp;origin=directors">
+                <span class="ico" aria-hidden="true">Z</span>
+                <h3>Annual Zakat</h3><p>Assessment worksheet and TTI Zakat ledger.</p>
+            </a>
             <?php endif; ?>
         </nav>
     </section>
@@ -91,7 +97,7 @@ a.tile{text-decoration:none;color:inherit}
 <details class="directorSettings"><summary>Settings &amp; annual reviews</summary><div class="homeGrid" id="directorSettingsGrid">
 <?php if(far_permission($user,'Directors','View')): ?><button class="tile" type="button" id="openDirectorAssets"><div class="ico">▣</div><h3>Assets &amp; Investments</h3><p>Properties, company broker funds and share holdings.</p></button><?php endif; ?>
 <?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="tile" href="/index.php?view=masters&amp;master=business_parties&amp;from=directors"><div class="ico">FE</div><h3>Business Parties</h3><p>Add, edit and delete fellow-exporter parties.</p></a><?php endif; ?>
-<?php if(gm_permission($user,'ZAKAT','View','Directors')): ?><a class="tile" href="../accounts/group-management.php?kind=ZAKAT&amp;origin=directors"><div class="ico">Z</div><h3>Annual Zakat</h3><p>Yearly group assessment, TTI control ledger and payment carry-forward.</p></a><?php endif; ?>
+<?php if($canSeeZakat): ?><a class="tile" href="../accounts/group-management.php?kind=ZAKAT&amp;origin=directors"><div class="ico">Z</div><h3>Annual Zakat</h3><p>Yearly group assessment, TTI control ledger and payment carry-forward.</p></a><?php endif; ?>
 <?php require_once __DIR__.'/../api/opening_balance_core.php'; if(job_authorized($user)): ?><a class="tile" href="../accounts/opening-balances.php"><div class="ico">JV</div><h3>Opening Balances</h3><p>Record balances brought forward at 1 July 2026.</p></a><?php endif; ?>
 <?php if(tt_inv_can_report($user)): ?><a class="tile" href="/stock-reconciliation.php?origin=directors"><div class="ico">KG</div><h3>Ghati &amp; Stock Reconciliation</h3><p>Current-shift follow-up, physical variances and fixed management rows.</p></a><?php endif; ?>
 <button class="tile" id="openTgMaster"><div class="ico">TG</div><h3>TG Master</h3><p>Trans Grains banking, company details and compliance control.</p></button>

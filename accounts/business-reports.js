@@ -31,6 +31,18 @@ const s=data.statement;if(!s){$('brOutput').innerHTML='<p>Choose a shipment to s
 $('brCosting').innerHTML='<option value="">Linked actual stock cost</option>'+s.costings.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name+' · '+day(r.date)+' · provisional')+'</option>').join('');$('brCosting').value=s.costingId;$('brCostingWrap').hidden=!s.includeGoods;
 $('brMode').textContent=s.includeGoods?'Goods cost is deducted. The result shows shipment profit / loss.':'Goods cost is not deducted. The balance includes goods cost plus profit / loss.';
 const lot=s.shipment;let html='<div class="metadata"><b>'+esc(lot.contract+' / '+lot.lot)+'</b><span>'+esc(lot.customer)+'</span><span>'+esc(lot.seller)+' · '+mt(lot.quantityMT)+' MT</span><span>As of '+esc(day(s.date))+'</span></div>'+warning(s.holds);
+const linkage=s.loadingDocuments;
+if(linkage){
+ const records=linkage.rows.map(row=>[row.container,row.location,mt(row.weighbridgeKg),mt(row.stockOutKg),mt(row.documentNetKg),mt(row.documentGrossKg),row.inExports?'In Exports':'Milling only']);
+ const totals=[['Total','',...['weighbridgeKg','stockOutKg','documentNetKg','documentGrossKg'].map(field=>
+   linkage.rows.length&&linkage.rows.every(row=>row[field]!==null)?mt(linkage.rows.reduce((sum,row)=>sum+Number(row[field]),0)):'—'),'']];
+ html+='<details><summary>Loading and B/L sources</summary><div class="metadata"><span>'+
+   (linkage.loadingComplete?'Loading complete':'Loading completion pending')+'</span><span>'+
+   (linkage.draftSaved?'B/L draft saved':'B/L draft pending')+'</span><span>'+
+   (linkage.blFinalized?'Final B/L '+esc(linkage.blNumber):'Final B/L pending')+
+   '</span></div><p><a href="/module.php?id=exports">Open Exports</a></p>'+
+   table('Container weights',['Container','Loading location','Karachi weighbridge kg','Milling stock-out kg','Document net kg','Document gross kg','Handoff'],[...records,...totals])+'</details>';
+}
 const heads=['Description','USD','Total PKR','PKR / MT'];const records=s.rows.map(r=>[r.label,r.usd===null?'—':num(r.usd),num(r.pkr),num(r.perMT)]);csvSections.push({title:s.includeGoods?'Shipment profit / loss':'Balance before cost of goods',heads:[...heads,'Basis','Source'],records:records.map((r,i)=>[...r,s.rows[i].basis,s.rows[i].source])});
 html+='<section class="reportSection"><h2>'+(s.includeGoods?'Shipment profit / loss':'Balance before cost of goods')+'</h2><div class="tableWrap"><table class="statement"><thead><tr>'+heads.map((x,i)=>'<th'+(i?' class="number"':'')+'>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+s.rows.map((r,i)=>'<tr'+(i===s.rows.length-1?' class="result"':'')+'><td>'+esc(r.label)+'<small>'+esc(r.basis)+' · '+esc(r.source)+'</small></td><td class="number" data-label="USD">'+(r.usd===null?'—':num(r.usd))+'</td><td class="number" data-label="Total PKR">'+num(r.pkr)+'</td><td class="number" data-label="PKR / MT">'+num(r.perMT)+'</td></tr>').join('')+'</tbody></table></div>'+(s.marginPct===null?'':'<p>Management margin: <b>'+num(s.marginPct)+'%</b></p>')+'</section>';
 html+='<details><summary>Credit-advice rates and deduction proportions</summary>'+table('Credit-advice working',['Date','Receipt / Post','Matched MT','USD','PKR / unit','Gross PKR','Deductions PKR','Deduction %','TG difference PKR','TG difference deductions PKR'],s.receiptSlices.map(r=>[day(r.date),r.receiptId+' / '+r.postId,mt(r.matchedMT),r.usd===null?'—':num(r.usd),num(r.fx,6),num(r.grossPKR),num(r.deductionsPKR),num(r.deductionPct,6),num(r.tgDifferencePKR),num(r.tgDifferenceDeductionPKR)]))+(s.unrealisedMT>0?'<p>Unrealised '+mt(s.unrealisedMT)+' MT · saved conversion rate '+num(s.unrealisedFX,6)+'.</p>':'')+'</details>';

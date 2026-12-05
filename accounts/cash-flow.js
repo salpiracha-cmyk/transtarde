@@ -3,7 +3,12 @@ const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,
 const quantity=v=>v===null||v===undefined?'Not confirmed':Number(v).toLocaleString('en-PK',{maximumFractionDigits:6});
 const table=(heads,rows)=>'<div class="tableWrap"><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 function conversionRates(){return {...data.dailyRateDefaults,...data.record.sections?.header?.data?.rates};}
-function pkrTotal(rows){const result=window.TT_CASHFLOW_PRESENTATION.total(rows,conversionRates());return result.amount===null?'Rate / amount required':'PKR '+money(result.amount);}
+function pkrTotal(rows){
+ const presentation=window.TT_CASHFLOW_PRESENTATION,rates=conversionRates(),result=presentation.total(rows,rates);
+ if(result.amount!==null)return 'PKR '+money(result.amount);
+ const priced=rows.filter(row=>presentation.amountPKR(row,rates)!==null);
+ return priced.length?'PKR '+money(presentation.total(priced,rates).amount)+' priced · Rate / amount required':'Rate / amount required';
+}
 // Bank source rows retain their journal-party identities for saved assessments.
 // Combine those rows only for this bank-balance display and its CSV.
 function bankBalances(rows){return window.TT_CASHFLOW_PRESENTATION.bankBalances(rows);}

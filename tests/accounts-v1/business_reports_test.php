@@ -84,3 +84,22 @@ if(in_array('--fixture',$argv??[],true)){
     $fixture['shipmentWorking']=['source'=>$pnl,'saved'=>null,'canWrite'=>true];
     file_put_contents($file,json_encode($fixture,JSON_THROW_ON_ERROR));
 }
+
+require_once __DIR__.'/../../api/shipment_estimates_core.php';
+$lotWithDraft=['id'=>'LOT-A','millLoadingCompleted'=>true,'bl'=>['draftSaved'=>true,'blNo'=>''],
+    'millActuals'=>[['number'=>'ABCD1234567','documentNetKg'=>28000,'grossKg'=>28061.60],
+        ['number'=>'EFGH1234567','netKg'=>20000],['number'=>'IJKL1234567','loadedDate'=>'2026-12-06','netKg'=>28000]]];
+$loading=[
+    ['id'=>'L1','_ttShipmentId'=>'LOT-A','containers'=>[['container'=>'ABCD123456-7','weight'=>27914,'date'=>'2026-12-05','gate'=>'PASS-1']]],
+    ['id'=>'L2','_ttShipmentId'=>'LOT-B','containers'=>[['container'=>'QRST123456-7','weight'=>27000,'date'=>'2026-12-05']]],
+    ['id'=>'L3','_ttShipmentId'=>'LOT-A','containers'=>[['container'=>'MNOP123456-7','weight'=>27015,'date'=>'2026-12-05']]]
+];
+$linkage=br_loading_documents($lotWithDraft,['tt30ship'=>json_encode($loading,JSON_THROW_ON_ERROR)],'2026-12-05');
+[$both,$documentsOnly,$millOnly]=$linkage['rows'];
+check(count($linkage['rows'])===3&&$linkage['loadingComplete']&&$linkage['draftSaved']&&!$linkage['blFinalized'],'Exact lot and report date, separate B/L stages');
+near($both['weighbridgeKg'],27914,'Original physical weight');
+near($both['stockOutKg'],27914,'Milling deduction weight');
+near($both['documentNetKg'],28000,'Separate document net weight');
+near($both['documentGrossKg'],28061.60,'Separate document gross weight');
+check($documentsOnly['weighbridgeKg']===null&&$documentsOnly['stockOutKg']===null&&$millOnly['inExports']===false,'Identify one-sided links and leave unavailable figures blank');
+echo "PASS shipment weight source, date and B/L workflow reconciliation\n";
