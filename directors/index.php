@@ -36,9 +36,9 @@ ob_start();
  .console{height:34px;padding:0 11px;border:1px solid #ffffff55;border-radius:9px;background:#ffffff12;color:#fff;display:inline-flex;align-items:center;text-decoration:none;font-weight:800}
  .directorSettings{margin-top:20px;border:1px solid #d8e2e7;border-radius:10px;padding:12px;background:#fff}.directorSettings>summary{font-weight:bold;cursor:pointer}.directorSettings .tile{min-height:115px}.directorSettings .ico{margin-bottom:8px}.homeGrid .tile{min-height:125px}.homeGrid .ico{margin-bottom:10px}
 a.tile{text-decoration:none;color:inherit}
-</style><link rel="stylesheet" href="daily-rates.css"><link rel="stylesheet" href="/brand-theme.css"><link rel="stylesheet" href="home.css">
+</style><link rel="stylesheet" href="daily-rates.css"><link rel="stylesheet" href="/brand-theme.css"><link rel="stylesheet" href="home.css"><link rel="stylesheet" href="workspace.css">
 <script>window.TT_DIRECTORS_ACCESS=<?=json_encode($access,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script></head>
-<body><header class="top"><div class="brand">TT</div><div><b>TRANSTRADE</b><small>Directors</small></div><div class="sp"></div><?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="console" href="/index.php?view=masters&amp;from=directors" title="Master Records">Master Records</a><?php endif; ?><?php if (($user['role'] ?? '') === 'Super Admin'): ?><a class="console" href="../index.php" title="Return to Control Centre">Console</a><?php elseif(count(tt_user_workspaces($user))>1): ?><a class="console" href="/staff-home.php" title="Your authorised workspaces">Home</a><?php endif; ?><div class="directorIdentity"><?=htmlspecialchars((string)($user['full_name']??''))?> · <?=htmlspecialchars((string)($user['role']??''))?></div><a class="power" href="../logout.php" title="Log out" aria-label="Log out">⏻</a></header>
+<body class="director-surface"><header class="top"><div class="brand">TT</div><div><b>TRANSTRADE</b><small>Directors</small></div><div class="sp"></div><?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="console" href="/index.php?view=masters&amp;from=directors" title="Master Records">Master Records</a><?php endif; ?><?php if (($user['role'] ?? '') === 'Super Admin'): ?><a class="console" href="../index.php" title="Return to Control Centre">Console</a><?php elseif(count(tt_user_workspaces($user))>1): ?><a class="console" href="/staff-home.php" title="Your authorised workspaces">Home</a><?php endif; ?><div class="directorIdentity"><?=htmlspecialchars((string)($user['full_name']??''))?> · <?=htmlspecialchars((string)($user['role']??''))?></div><a class="power" href="../logout.php" title="Log out" aria-label="Log out">⏻</a></header>
 <main class="shell">
 <section id="directorHome">
     <div class="directorBrief">
@@ -49,11 +49,12 @@ a.tile{text-decoration:none;color:inherit}
         <span id="tgAlertBadge" class="alertBadge"></span>
     </div>
     <?php if ($canSeeDaily || $canSeeFellowExporters): ?>
-    <nav class="directorPrimary" aria-label="Morning Overview and Fellow Exporter">
+    <nav class="directorPrimary" aria-label="Primary workspaces">
         <?php if ($canSeeDaily): ?>
-        <a class="tile" href="../accounts/business-reports.php?report=arp&amp;origin=directors"><div class="ico">☀</div><h3>ARP Morning Overview</h3><p>Group balances, SODAs, exports, loading and importer receivables.</p></a>
+        <a class="tile" href="../accounts/business-reports.php?report=arp&amp;origin=directors"><span class="ico" aria-hidden="true">☷</span><h3>ARP Morning Overview</h3><p>Group balances, SODAs, exports, loading and importer receivables.</p></a>
+        <a class="tile" href="../accounts/cash-flow.php?origin=directors"><span class="ico" aria-hidden="true">⇄</span><h3>Cash Flow</h3><p>Bank balances, receivables and payments due.</p></a>
         <?php endif; if ($canSeeFellowExporters): ?>
-        <a class="tile" href="exporter-trading.php"><div class="ico">↔</div><h3>Fellow-exporter SODAs</h3><p>Local ex-mill sales, shipment partnerships and their accounts.</p></a>
+        <a class="tile" href="exporter-trading.php"><span class="ico" aria-hidden="true">↔</span><h3>Fellow-exporter SODAs</h3><p>Local ex-mill sales, shipment partnerships and their accounts.</p></a>
         <?php endif; ?>
     </nav>
     <?php endif; ?>
@@ -77,10 +78,6 @@ a.tile{text-decoration:none;color:inherit}
                 <span class="ico" aria-hidden="true">▤</span>
                 <h3>Shipment Profit &amp; Loss</h3><p>Realization, goods cost and expenses by shipment.</p>
             </a>
-            <a class="tile directorReport directorReportCash" href="../accounts/cash-flow.php?origin=directors">
-                <span class="ico" aria-hidden="true">⇄</span>
-                <h3>Cash Flow</h3><p>Bank balances, receivables and payments due.</p>
-            </a>
             <a class="tile directorReport directorReportStock" href="../accounts/cash-flow.php?view=stock&amp;origin=directors">
                 <span class="ico" aria-hidden="true">MT</span>
                 <h3>Stock &amp; Commitments</h3><p>Stock on hand and outstanding purchases and sales.</p>
@@ -90,7 +87,7 @@ a.tile{text-decoration:none;color:inherit}
     </section>
     <?php endif; ?>
 
-    <div id="directorDailyRates" class="directorRateStrip"><div class="rateStripHead"><b>Daily rates</b><small>Loading saved rates…</small></div><div class="dailyRateCards"><div><span>USD / PKR</span><strong>—</strong></div><div><span>IRRI cash</span><strong>—</strong></div><div><span>IRRI udhaar</span><strong>—</strong></div><div><span>Broken rate</span><strong>—</strong></div></div></div>
+    <div id="directorDailyRates" class="directorRateStrip"><div class="rateStripHead"><b>Daily rates</b><small>Loading rates…</small></div><div class="dailyRateCards"><div><span>USD / PKR</span><strong>—</strong></div><div><span>IRRI cash</span><strong>—</strong></div><div><span>IRRI udhaar</span><strong>—</strong></div><div><span>Broken rate</span><strong>—</strong></div></div></div>
 <details class="directorSettings"><summary>Settings &amp; annual reviews</summary><div class="homeGrid" id="directorSettingsGrid">
 <?php if(far_permission($user,'Directors','View')): ?><button class="tile" type="button" id="openDirectorAssets"><div class="ico">▣</div><h3>Assets &amp; Investments</h3><p>Properties, company broker funds and share holdings.</p></button><?php endif; ?>
 <?php if(tt_user_can_master($user,'business_parties','View')): ?><a class="tile" href="/index.php?view=masters&amp;master=business_parties&amp;from=directors"><div class="ico">FE</div><h3>Business Parties</h3><p>Add, edit and delete fellow-exporter parties.</p></a><?php endif; ?>
@@ -106,7 +103,7 @@ a.tile{text-decoration:none;color:inherit}
     <div class="directorAttentionGrid">
         <section class="homeAlerts">
             <h3>Bag and second-trip approvals</h3>
-            <button id="refreshBagApprovals" class="btn" type="button">Refresh approvals</button>
+            <button id="refreshBagApprovals" class="btn" type="button">Refresh</button>
             <div id="bagAcceptanceApprovals" class="empty">Loading…</div>
         </section>
         <section class="homeAlerts">
@@ -116,7 +113,7 @@ a.tile{text-decoration:none;color:inherit}
         <?php if ($canSeeFellowExporters): ?>
         <section class="homeAlerts">
             <h3>Shipment cost reviews</h3>
-            <button class="btn" id="refreshDirectorCostAlerts" type="button">Refresh cost reviews</button>
+            <button class="btn" id="refreshDirectorCostAlerts" type="button">Refresh</button>
             <div id="directorCostAlerts" class="empty">Loading cost reviews…</div>
         </section>
         <?php endif; ?>

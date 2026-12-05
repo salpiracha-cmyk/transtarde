@@ -88,14 +88,55 @@ function cfp_rows(array $source,array $state=[],array $masters=[]):array {
     $source['rows']=$out;$source['warnings']=array_values(array_unique($source['warnings']??[]));$source['cashflowBasis']='PARTY_V2';$source['basis']='Party-wise cash position: bank balances plus customer receipts and recoverable advances, less net supplier payables and separately identified estimates. Other ledger controls and inventory are excluded. Source journals are unchanged.';return $source;
 }
 
-/** Use the same final buyer invoice register as the Accounts dashboard.
- * Issued but unrecognised invoices are explicit forecasts, never fake journals. */
-function cfp_invoices(array $source,array $state,string $date,array $root):array {
+function cfp_invoice_key(string $entity,string $contract,string $invoice,string $currency):string {
+    return $entity.'|'.$contract.'|'.strtoupper(trim($invoice)).'|'.strtoupper($currency);
+}
+
+/** Keep the original recognition and settlement IDs alongside their exact invoice. */
+function cfp_invoice_register(array $state,string $date,array $root):array {
     require_once __DIR__.'/customer_receivables_core.php';
-    $register=tt_customer_receivables($state,$root,['TTI','BRM','TG'],$date);$covered=[];$posts=[];
-    foreach((array)($state['exportCandidates']??[]) as $c){if(($c['candidateType']??'')!=='CUSTOMER_EXPORT_SALE'||($c['meta']['invoiceStage']??'Final')==='Draft'||($c['meta']['commercialInvoiceDate']??'')>$date||empty($c['meta']['commercialInvoiceNo']))continue;$party=trim((string)($c['meta']['customer']??$c['counterparty']??''));if($party!=='')$covered[$c['entity'].'|'.cfp_key($party)]=true;$key=$c['entity'].'|'.($c['meta']['commercialInvoiceNo']??'');if(!empty($c['journalId']))$posts[$key][]=$c['journalId'];}
-    foreach($register['rows'] as $r)$covered[$r['entity'].'|'.cfp_key($r['label'])]=true;
-    $rows=[];foreach($source['rows'] as $r){if(($r['account']??'')==='1210'&&isset($covered[$r['entity'].'|'.cfp_key((string)($r['party']??''))]))continue;$rows[]=$r;}
-    foreach($register['rows'] as $r){$id='INVOICE-'.substr(hash('sha256',$r['entity'].'|'.$r['contractRef'].'|'.$r['reference'].'|'.$r['currency']),0,24);$row=['id'=>$id,'type'=>'FINANCIAL','entity'=>$r['entity'],'account'=>'1210','party'=>$r['label'],'label'=>$r['label'].' — '.$r['reference'].(!$r['recognized']?' · Issued / awaiting recognition':''),'currency'=>$r['currency'],'amount'=>$r['amount'],'originalAmount'=>$r['amount'],'originalCurrency'=>$r['currency'],'cashflowSection'=>'customers','source'=>'Final customer invoice register','postIds'=>$posts[$r['entity'].'|'.$r['reference']]??[],'sourceDate'=>$date,'excluded'=>false,'reason'=>'','basis'=>$r['status'],'invoiceRef'=>$r['reference'],'recognized'=>$r['recognized']];$row['sourceFingerprint']=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR));$rows[]=$row;}
-    $source['rows']=$rows;return $source;
+    $register=tt_customer_receivables($state,$root,['TTI','BRM','TG'],$date,true,true);
+    $issued=[];
+    foreach($register['issued'] as $row){
+        $key=cfp_invoice_key($row['entity'],$row['contractRef'],$row['reference'],$row['currency']);
+        $issued[$key]=true;
+    }
+    $candidates=[];$journals=[];$posts=[];
+    foreach((array)($state['exportCandidates']??[]) as $id=>$candidate){
+        $meta=$candidate['meta']??[];
+        if(($candidate['candidateType']??'')!=='CUSTOMER_EXPORT_SALE'||
+           ($meta['invoiceStage']??'Final')==='Draft'||empty($meta['commercialInvoiceNo'])||
+           ($meta['commercialInvoiceDate']??'')>$date)continue;
+        $key=cfp_invoice_key($candidate['entity'],$meta['contractRef']??'',$meta['commercialInvoiceNo'],$candidate['transactionCurrency']??'');
+        if(!isset($issued[$key]))continue;
+        $candidates[$candidate['entity']][(string)($candidate['id']??$id)]=true;
+        $post=(string)($candidate['journalId']??'');
+        if($post!==''){
+            $journals[$candidate['entity']][$post]=true;
+            $posts[$key][]=$post;
+        }
+    }
+    return ['register'=>$register,'candidates'=>$candidates,'journals'=>$journals,'posts'=>$posts];
+}
+
+function cfp_invoices(array $source,array $invoices,string $date):array {
+    foreach(array_merge($invoices['register']['rows'],$invoices['register']['provisional']) as $r){
+        $provisional=!empty($r['provisional']);
+        $key=cfp_invoice_key($r['entity'],$r['contractRef'],$r['reference'],$r['currency']);
+        $row=[
+            'id'=>($provisional?'LOADED-':'INVOICE-').substr(hash('sha256',$key),0,24),
+            'type'=>'FINANCIAL','entity'=>$r['entity'],'account'=>'1210','party'=>$r['label'],
+            'label'=>$r['label'].' — '.$r['reference'].($provisional?' · Invoice pending':(!$r['recognized']?' · Issued / awaiting recognition':'')),
+            'currency'=>$r['currency'],'amount'=>$r['amount'],'originalAmount'=>$r['amount'],
+            'originalCurrency'=>$r['currency'],'cashflowSection'=>'customers',
+            'source'=>$provisional?'Completed loading':'Final customer invoice register',
+            'postIds'=>$invoices['posts'][$key]??[],'sourceDate'=>$r['date']?:$date,
+            'excluded'=>false,'reason'=>'','basis'=>$r['status'],'invoiceRef'=>$r['reference'],
+            'recognized'=>$r['recognized'],'quantity'=>$r['quantityMT']
+        ];
+        if($provisional)$row['estimateStatus']='ESTIMATE';
+        $row['sourceFingerprint']=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR));
+        $source['rows'][]=$row;
+    }
+    return $source;
 }

@@ -217,7 +217,13 @@ function gm_cashflow_source(array $state,string $date,?array $bankMasters=null,?
     require_once __DIR__.'/expense_estimates_core.php';
     require_once __DIR__.'/shipment_estimates_core.php';
     $operationValues??=se_read_values();
-    $result=gm_cashflow_scope(ee_cashflow(shipment_estimates_source(cfp_invoices(cfp_rows(cfn_source(gm_cashflow_scope(gm_financial_source($state,$date,$bankMasters,true)),$state,$date,$bankMasters),$state,$masters),$state,$date,$exports),$state,$exports,$operationValues,$date),$state,$date));
+    require_once __DIR__.'/fi_credit_advice_link.php';
+    $invoices=cfp_invoice_register(tt_fi_advice_project($state,$exports),$date,$exports);
+    $book=gm_cashflow_scope(gm_financial_source($state,$date,$bankMasters,true));
+    $native=cfn_source($book,$state,$date,$bankMasters,$invoices);
+    $parties=cfp_rows($native,$state,$masters);
+    $result=cfp_invoices($parties,$invoices,$date);
+    $result=gm_cashflow_scope(ee_cashflow(shipment_estimates_source($result,$state,$exports,$operationValues,$date),$state,$date));
     require_once __DIR__.'/directors_trading_core.php';
     return cfp_party_reviews(dt_loaded_cashflow($result,$state,$exports,$operationValues,$date),$state,$date);
 }

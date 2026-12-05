@@ -75,6 +75,14 @@ $documentOnly['tt30bags']=[];$documentOnly['tt33bagreceipts']=[];
 $documentRows=bag_estimates_rows($outsideBooks,'2026-10-03',$documentOnly)['rows'];
 be_check(count($documentRows)===1&&$documentRows[0]['quantity']===440.,
     'The original PO delivery mill and the customs company from its unique lot resolve a historical order without a Mill handoff');
+$completeValues=$outsideValues;
+$completeValues['transtrade_export_v3_operational']['shipments'][1]['containers']=1;
+array_pop($completeValues['transtrade_export_v3_operational']['shipments']);
+$complete=bag_estimates_rows($outsideBooks,'2026-10-03',$completeValues)['rows'][0];
+$ordered=(float)$outsideBooks['bagPurchaseOrders']['P2']['lines'][0]['orderedQty'];
+be_check($complete['quantity']===$ordered-100.,'A complete outside lot accepts the full unbilled order quantity.');
+be_check(bag_estimates_rows($outsideBooks,'2026-10-02',$completeValues)['rows'][0]['quantity']===200.,
+    'The completed-lot PO allowance starts on the actual loading date.');
 $outsideValues['tt35exload'][0]['bags']=550;
 $conflicted=obr_receipts($outsideValues);
 be_check(empty($conflicted['receipts'])&&count($conflicted['warnings'])===1,'A conflicting saved bag quantity requires review');

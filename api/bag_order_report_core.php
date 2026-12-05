@@ -57,7 +57,7 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
             $row=['poNo'=>(string)($po['poNo']??''),'lineKey'=>(string)($line['lineKey']??''),'orderDate'=>bor_issue_date($po['originalIssuedAt']??$po['issuedAt']??''),'supplier'=>(string)($po['supplier']??''),'brand'=>(string)($line['brand']??''),'bagType'=>(string)($line['bagType']??''),'packingSize'=>(string)($line['packingSize']??''),'shipment'=>(string)(($po['contractRef']??'')?:($po['shipmentRef']??''))];
             foreach(['supplier','brand','bagType','packingSize'] as $field)if(($filters[$field]??'')!==''&&$normal($row[$field])!==$normal($filters[$field]))continue 2;
             if(($filters['q']??'')!==''&&!str_contains($normal($row['poNo'].' '.$row['shipment']),$normal($filters['q'])))continue;
-            $ordered=max(0,(float)($line['orderedQty']??0));$datedAll=0.0;$periodReceived=0.0;$throughEnd=0.0;$beforePeriod=0.0;$undatedEvents=0.0;$seenBagIds=[];
+            $ordered=max(0,(float)($line['orderedQty']??0));$lastReceipt='';$datedAll=0.0;$periodReceived=0.0;$throughEnd=0.0;$beforePeriod=0.0;$undatedEvents=0.0;$seenBagIds=[];
             $returnedCurrent=0.0;$returnedThroughEnd=0.0;$returnedInPeriod=0.0;$returnedBefore=0.0;$quarantinedCurrent=0.0;
             foreach($lineIndex[$row['poNo'].'|'.$row['lineKey']]??[] as $mill){
                 $bagId=(string)($mill['id']??'');if(isset($seenBagIds[$bagId])){$warnings['duplicate-bag']='Duplicate Mill bag-order IDs require source review.';continue;}$seenBagIds[$bagId]=true;
@@ -71,7 +71,7 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
                             elseif($event['date']<$from)$returnedBefore+=$event['qty'];
                         }
                     }
-                    if($date===''){$undatedEvents+=$qty;continue;}$datedAll+=$qty;if($inside($date))$periodReceived+=$qty;if($date<=$to)$throughEnd+=$qty;if($date<$from)$beforePeriod+=$qty;
+                    if($date===''){$undatedEvents+=$qty;continue;}$datedAll+=$qty;if($inside($date))$periodReceived+=$qty;if($date<=$to){$throughEnd+=$qty;$lastReceipt=max($lastReceipt,$date);}if($date<$from)$beforePeriod+=$qty;
                 }
             }
             $snapshot=max(0,(float)($line['receivedQty']??0));
@@ -81,17 +81,19 @@ function bor_report(array $orders,array $millOrders,array $receipts,string $enti
             $loading=$outside[$row['poNo'].'|'.$row['lineKey']]??[];
             if($loading){
                 require_once __DIR__.'/outside_bag_receipts_core.php';
-                $loadedAll=obr_count($loading,'9999-12-31');$loadedTo=obr_count($loading,$to);
-                $loadedBefore=obr_count(array_filter($loading,static fn($item)=>$item['date']<$from),$to);
-                $autoCurrent=max(0,min($ordered,$loadedAll)-$currentReceived);
-                $autoTo=max(0,min($ordered,$loadedTo)-($throughEnd-$returnedThroughEnd+$undated));
-                $autoBefore=max(0,min($ordered,$loadedBefore)-($beforePeriod-$returnedBefore+$undated));
+                $loadedAll=obr_count($loading,'9999-12-31');
+                $autoCurrent=max(0,obr_entitlement($loading,'9999-12-31',(int)$ordered)-$grossCurrent);
+                $autoTo=max(0,obr_entitlement($loading,$to,(int)$ordered)-($throughEnd+$undated));
+                $beforeDate=(new DateTimeImmutable($from))->modify('-1 day')->format('Y-m-d');
+                $autoBefore=max(0,obr_entitlement($loading,$beforeDate,(int)$ordered)-($beforePeriod+$undated));
                 $periodReceived=max(0,$periodReceived+$autoTo-$autoBefore);
                 $throughEnd+=$autoTo;$currentReceived+=$autoCurrent;
                 $row['outsideLoadingReceipts']=array_values(array_filter($loading,static fn($item)=>$item['date']<=$to));
                 $row['outsideAcceptedThroughEnd']=$autoTo;
+                if($autoTo>0)$lastReceipt=max($lastReceipt,...array_column($row['outsideLoadingReceipts'],'date'));
                 if($loadedAll>$ordered)$warnings[]=$row['poNo'].' / '.$row['lineKey'].' · outside loading exceeds the issued bag quantity. Review the excess.';
             }
+            $row['lastReceiptDate']=$lastReceipt;
             $orderInPeriod=$inside($row['orderDate']);
             if($row['orderDate']==='')$warnings['order-date']='Some orders have no valid issue date; they cannot be assigned to an order month.';
             if($basis==='orders'&&!$orderInPeriod)continue;

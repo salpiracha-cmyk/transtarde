@@ -12,6 +12,49 @@ function pnl_heading_kind(string $heading):string {
     return 'OTHER';
 }
 
+/** An unallocated contract-level PO can be used in a single-lot shipment.
+ * A shared PO requires a saved lot allocation before it enters a lot subtotal.
+ */
+function pnl_estimate_matches(array $estimate,array $lot,array $shipments):bool {
+    $id=(string)($estimate['shipmentId']??'');
+    if($id!=='')return $id===$lot['id'];
+    if(($estimate['sourceKind']??'')!=='BAGS')return false;
+    $reference=trim((string)($estimate['shipmentRef']??''));
+    if($reference==='')return false;
+    if($reference===$lot['lot'])return true;
+    if($reference!==$lot['contract'])return false;
+    $matches=array_filter($shipments,static fn($row)=>($row['kind']??'')==='lot'&&
+        ($row['contractRef']??'')===$reference&&se_active($row));
+    return count($matches)===1&&reset($matches)['id']===$lot['id'];
+}
+
+function pnl_bag_bills(array $books,array $root,array $statement):array {
+    $lot=$statement['shipment'];
+    $date=$statement['date'];
+    $entity=$lot['costEntity'];
+    $orders=(array)($books['bagPurchaseOrders']??[]);
+    if(!$orders)return [];
+    $rows=[];
+    foreach(ee_actuals($books,$entity) as $actual){
+        [$collection,$id]=explode('|',$actual['key'],2);
+        if(!in_array($collection,['bagSupplierBills','nonWovenBagSupplierBills'],true)||
+           $actual['date']>$date||$actual['currency']!=='PKR')continue;
+        $bill=$books[$collection][$id];
+        $order=$orders[$bill['poNo']??'']??null;
+        if(!$order||($order['entity']??'TTI')!==$entity)continue;
+        $estimate=[
+            'sourceKind'=>'BAGS','shipmentId'=>$order['shipmentId']??'',
+            'shipmentRef'=>($order['contractRef']??'')?:($order['shipmentRef']??'')
+        ];
+        if(!pnl_estimate_matches($estimate,$lot,(array)($root['shipments']??[])))continue;
+        $posted=true;
+        foreach($actual['journalIds'] as $postId)if(($books['journals'][$postId]['date']??'9999-12-31')>$date)$posted=false;
+        if(!$posted)continue;
+        $rows[]=$actual;
+    }
+    return $rows;
+}
+
 function pnl_source(array $statement,array $books,array $root,array $values):array {
     require_once __DIR__.'/fellow_exporter_exposure.php';
     require_once __DIR__.'/expense_estimates_core.php';
@@ -48,9 +91,21 @@ function pnl_source(array $statement,array $books,array $root,array $values):arr
         $add($r,'report|'.$kind.'|'.$r['source'].'|'.$r['label'],$kind,$expense,
             str_contains(strtolower($r['basis']),'estimate')||str_contains(strtolower($r['basis']),'review'));
     }
+    $bagRows=array_filter($statement['rows'],static fn($r)=>($r['section']??'')==='EXPENSE'&&pnl_heading_kind($r['label'])==='BAGS');
+    foreach(pnl_bag_bills($books,$root,$statement) as $bill){
+        $duplicate=false;
+        foreach($bagRows as $row)if(array_intersect($bill['journalIds'],preg_split('/,\s*/',$row['source'])))$duplicate=true;
+        if($duplicate)continue;
+        $checkGoods=$statement['goods']!==null;
+        $basis=$checkGoods?'Review whether this packing bill is already in goods cost.':'Posted bag bill before tax';
+        $caption='Bags and packing · '.$bill['supplier'].' · '.$bill['reference'];
+        $amount=$checkGoods?null:-round($bill['unitRate']*$bill['quantity'],2);
+        $add(['label'=>$caption,'pkr'=>$amount,'usd'=>null,'source'=>implode(', ',$bill['journalIds']),'basis'=>$basis],
+            'bag-bill|'.$bill['key'],'BAGS',true,$checkGoods);
+    }
     $estimates=ee_cashflow(shipment_estimates_source(['rows'=>[],'warnings'=>[]],$books,$root,$values,$date),$books,$date);
     foreach($estimates['rows'] as $r){
-        if(($r['shipmentId']??'')!==$lot['id']||!in_array($r['entity'],[$lot['costEntity'],$lot['seller']],true))continue;
+        if(!in_array($r['entity'],[$lot['costEntity'],$lot['seller']],true)||!pnl_estimate_matches($r,$lot,(array)($root['shipments']??[])))continue;
         $kind=($r['expenseKind']??'')?:pnl_heading_kind($r['label']);
         $kind=pnl_heading_kind(str_replace('_',' ',$kind).' '.$r['label']);
         // A manually entered estimate needs a coverage check against an existing posted category.
@@ -58,7 +113,7 @@ function pnl_source(array $statement,array $books,array $root,array $values):arr
         $rate=$r['currency']==='PKR'?1:($statement['rates'][$r['currency']]??null);
         $amount=$r['amount'];
         $add(['label'=>$r['label'],'pkr'=>$amount===null||$overlap||!$rate?null:$amount*$rate,'usd'=>$r['currency']==='USD'?$amount:null,
-            'source'=>$r['sourceKey']??$r['id'],'basis'=>$overlap?'Check coverage against the posted expense before entering an amount.':($r['reason']?:$r['basis'])],
+            'source'=>$r['sourceKey']??$r['id'],'basis'=>$overlap?'Check coverage against the posted expense before entering an amount.':($r['reason']?:($r['rateSource']??$r['basis']))],
             'estimate|'.$r['id'],$kind,true,true);
     }
     $required=['FREIGHT'=>'Ocean freight','TRANSPORT'=>'Transport / cartage','CLEARING'=>'Clearing',

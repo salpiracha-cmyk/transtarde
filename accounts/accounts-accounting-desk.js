@@ -567,7 +567,11 @@
     const host=layer('ttCustomerReceivables','Customer / Export Receivables'),body=q('.tt-window-body',host);
     const rows=register?.rows||[],drafts=register?.drafts||[];
     const table=items=>`<div class="tableWrap"><table><thead><tr><th>Company</th><th>Customer</th><th>Invoice</th><th>Date</th><th>Currency</th><th>Invoice amount</th><th>Received / applied</th><th>Outstanding</th><th>Status</th></tr></thead><tbody>${items.map(r=>`<tr><td>${esc(r.entity)}</td><td>${esc(r.label)}</td><td>${esc(r.reference)}</td><td>${esc(/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')?r.date.split('-').reverse().join('-'):r.date||'')}</td><td>${esc(r.currency)}</td><td>${money(r.invoiceAmount)}</td><td>${money(r.received)}</td><td>${money(r.amount)}</td><td>${esc(r.status)}</td></tr>`).join('')||'<tr><td colspan="9">No outstanding issued customer invoices.</td></tr>'}</tbody></table></div>`;
-    body.innerHTML=`<div class="actions"><button class="btn green" id="ttReceivableRecognition">Invoice recognition · ${esc(entity())}</button></div><p>Group customer invoices · ${esc((register?.entities||[]).join(', '))}. Totals stay in each invoice currency. TG settlement packs are excluded.</p>${table(rows)}${drafts.length?`<details><summary>Draft invoices (${drafts.length}) — excluded from due total</summary>${table(drafts)}</details>`:''}`;
+    body.innerHTML=`<div class="actions"><button class="btn" id="ttReceivablePrint">Print</button><button class="btn green" id="ttReceivableRecognition">Invoice recognition · ${esc(entity())}</button></div><p>Group customer invoices · ${esc((register?.entities||[]).join(', '))}. Totals stay in each invoice currency. TG settlement packs are excluded.</p>${table(rows)}${drafts.length?`<details><summary>Draft invoices (${drafts.length}) — excluded from due total</summary>${table(drafts)}</details>`:''}`;
+    q('#ttReceivablePrint',body).onclick=()=>window.TT_PRINT.report({
+      title:'Customer / Export Receivables',company:(register?.entities||[]).join(' / '),
+      date:register?.asOf||window.TT_DATE?.today?.()||today(),table:q('table',body)
+    });
     q('#ttReceivableRecognition',body).onclick=()=>{q('.tt-window-close',host).click();launch({native:'receivables'});};
   }
 
@@ -682,6 +686,10 @@
       const content=q('[data-log-content]',body);content.textContent='Loading audit…';admin.disabled=true;
       try{const data=await json('../api/admin_audit.php');if(host.hidden||company!==entity())return;
         content.innerHTML='<label>Search audit<input type="search" data-log-search></label><div class="tableWrap" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Date</th><th>User</th><th>Area</th><th>Change</th></tr></thead><tbody>'+ (data.entries||[]).map(row=>'<tr data-log-row><td>'+esc(row.date)+'</td><td>'+esc(row.user)+'</td><td>'+esc(row.area)+'</td><td>'+esc(row.detail)+'</td></tr>').join('')+'</tbody></table></div>'+(data.entries?.length?'':'<p>No recorded administrative changes.</p>');
+        const printButton=document.createElement('button');
+        printButton.type='button';printButton.className='btn';printButton.textContent='Print';
+        printButton.onclick=()=>window.TT_PRINT.report({title:'Change Logs',company:'Transtrade',date:today(),table:q('table',content)});
+        content.prepend(printButton);
         q('[data-log-search]',content).oninput=event=>qa('[data-log-row]',content).forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(event.target.value.toLowerCase()));
       }catch(error){if(!host.hidden&&company===entity())content.textContent=error.message;}finally{admin.disabled=false;}
     };

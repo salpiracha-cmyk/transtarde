@@ -9,5 +9,19 @@
   return w;
  }
  function html(content){const w=create();w.document.open();w.document.write(content);w.document.close();const doc=w.document;doc.querySelectorAll('.controls,button').forEach(el=>el.remove());Promise.resolve(doc.fonts?.ready).then(()=>w.print());return w;}
- window.TT_PRINT={create,html,dates};
+ function report({title,company='',party='',reference='',date='',metadata=[],summary=[],table}){
+  const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  const name=window.TT_DOCUMENT_NAME?.name({title,company,party,reference,date})||[company,title,date].filter(Boolean).join(' - ');
+  const grid=table?.cloneNode(true);
+  if(grid){
+   grid.querySelectorAll('[hidden]').forEach(element=>element.remove());
+   grid.querySelectorAll('input[type=checkbox]').forEach(input=>input.replaceWith(input.checked?'Yes':'No'));
+   grid.querySelectorAll('[title]').forEach(element=>element.removeAttribute('title'));
+  }
+  return html('<!doctype html><meta charset="utf-8"><title data-tt-filename>'+escape(name)+'</title>'+
+   '<style>body{font:12px/1.4 Arial,sans-serif;color:#193229;margin:20px}h1{font-size:20px;margin-bottom:6px}p{margin:6px 0 14px}table{border-collapse:collapse;width:100%}th,td{padding:6px;border:1px solid #cbd6ce;text-align:left;overflow-wrap:anywhere}th{background:#edf3ef}thead{display:table-header-group}tr{break-inside:avoid}dl{display:grid;grid-template-columns:max-content auto;gap:3px 10px}dd{margin:0}</style>'+
+   '<h1>'+escape(title)+'</h1><p>'+[company,party,reference,date,...metadata].filter(Boolean).map(escape).join(' · ')+'</p>'+
+   (summary.length?'<dl>'+summary.map(([label,value])=>'<dt>'+escape(label)+'</dt><dd>'+escape(value)+'</dd>').join('')+'</dl>':'')+(grid?.outerHTML||''));
+ }
+ window.TT_PRINT={create,html,dates,report};
 })();

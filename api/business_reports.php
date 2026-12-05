@@ -22,7 +22,11 @@ try {
     $date=gm_date($_GET['date']??(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));
     if(!$write)tt_release_read_session();
     $books=sp_read_books(TT_DATA_DIR.'/accounts.json');$ops=br_operations();$root=br_root($ops);$rates=dcd_group_rates($books,$date);
-    if($kind==='arp')$result=br_arp($books,$ops,$root,$date,$rates);
+    if($kind==='arp'){
+        $reviews=tt_fi_advice_read_json(TT_DATA_DIR.'/group-management.json');
+        $books['partyCashflowReviews']=(array)($reviews['partyCashflowReviews']??[]);
+        $result=br_arp($books,$ops,$root,$date,$rates);
+    }
     else {
         require_once __DIR__.'/shipment_statement_core.php';
         $result=ss_report($books,$ops,$root,$date,gm_text($_GET['shipment']??'',200),($_GET['goods']??'1')==='1',gm_text($_GET['costing']??'',200),$rates);

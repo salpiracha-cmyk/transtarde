@@ -312,6 +312,8 @@ foreach($journals as $journal){
                 if(is_array($person)&&(string)($person['code']??'')===$code){$lineParty=trim((string)($person['name']??''));break;}
             }
             if($lineParty===''){
+                $sourceType=$meta['originalSourceType']??$journal['sourceType']??'';
+                if($code==='2140'&&in_array($sourceType,['ASSET_PURCHASE','ASSET_PAYMENT'],true))continue;
                 // Generic capital is a company balance, not an unidentified trade party.
                 if(!in_array($code,['3100','3200'],true)){$missingPartyLines++;$unmatchedPartyRows[]=['date'=>$journal['date'],'voucher'=>$journal['id'],'publicPostId'=>tt_accounts_public_post($store,$journal),'account'=>$code,'accountName'=>$catalog[$code]??$code,'narration'=>sac_journal_narration($store,$journal),'debit'=>round((float)($line['debit']??0),2),'credit'=>round((float)($line['credit']??0),2),'sourceType'=>$journal['sourceType']??''];}continue;
             }
@@ -372,16 +374,39 @@ if(!$workflowRegister&&in_array($entity,['TTI','BRM'],true)&&in_array($category,
         require_once __DIR__.'/fellow_exporter_exposure.php';
         $estimates=fe_exposure_rows($store,$ledgerExports,se_read_values(),$entity,$to);
     }
+    // Read eligible bag orders only for the selected supplier.
+    if ($entity!=='TG'&&$category!=='customer'&&($account===''||$account==='2210')) {
+        $bagSupplier=false;
+        foreach((array)($store['bagPurchaseOrders']??[]) as $po){
+            if(($po['entity']??'TTI')===$entity&&alb_fellow_key((string)($po['supplier']??''))===$partyKey){
+                $bagSupplier=true;
+                break;
+            }
+        }
+        if($bagSupplier){
+            require_once __DIR__.'/bag_estimates_core.php';
+            require_once __DIR__.'/shipment_estimates_core.php';
+            require_once __DIR__.'/outside_bag_receipts_core.php';
+            foreach(bag_estimates_rows($store,$to,se_read_values())['rows'] as $bag){
+                if($bag['entity']!==$entity||alb_fellow_key($bag['party'])!==$partyKey||
+                   $bag['originalCurrency']!=='PKR'||!empty($bag['excluded']))continue;
+                $estimates[]=$bag+[
+                    'date'=>$bag['sourceDate'],'reference'=>$bag['sourceKey'],
+                    'quantityKg'=>0,'issue'=>$bag['reason'],'quantityUnit'=>'bags'
+                ];
+            }
+        }
+    }
     foreach($estimates as $estimate){
         if(alb_fellow_key($estimate['party'])!==$partyKey)continue;
         $n=$estimate['amount'];$code=$estimate['account']??($n!==null&&$n>0?'1230':'2140');
-        if($code==='2210'&&abs($n??0)<.005)continue;
+        if($code==='2210'&&$n!==null&&abs($n)<.005)continue;
         if(($account!==''&&$account!==$code)||($category==='customer'&&$code!=='1230')||($category==='supplier'&&!in_array($code,['2140','2210'],true)))continue;
         $parties[$party]=true;$hasExporterEstimates=true;
         if($n===null)$unpricedExporterEstimates++;
         if($estimate['date']<$from){$opening+=$n??0.;continue;}
         $rows[]=['date'=>$estimate['date'],'voucher'=>$estimate['id'],'account'=>$code,'accountName'=>($catalog[$code]??$code),
-            'reference'=>$estimate['reference'],'narration'=>$estimate['label'].' · '.number_format($estimate['quantityKg'],3,'.',',').' kg'.($estimate['issue']!==''?' · '.$estimate['issue']:''),
+            'reference'=>$estimate['reference'],'narration'=>$estimate['label'].' · '.(($estimate['quantityUnit']??'')==='bags'?number_format($estimate['quantity']).' bags':number_format($estimate['quantityKg'],3,'.',',').' kg').($estimate['issue']!==''?' · '.$estimate['issue']:''),
             'party'=>$party,'debit'=>max(0.,$n??0.),'credit'=>max(0.,-($n??0.)),'estimate'=>true,'estimatePending'=>$n===null,'canDelete'=>false];
     }
     if($hasExporterEstimates)usort($rows,static fn($a,$b)=>strcmp($a['date'],$b['date'])?:((int)!empty($a['estimate'])<=>(int)!empty($b['estimate']))?:strnatcmp($a['voucher'],$b['voucher']));

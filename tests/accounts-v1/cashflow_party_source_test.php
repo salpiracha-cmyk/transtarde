@@ -32,8 +32,15 @@ $exports=['contracts'=>[['ref'=>'EX1','seller'=>'TTI'],['ref'=>'EX2','seller'=>'
  ['id'=>'S1','contractRef'=>'EX1','seller'=>'TTI','buyer'=>'Example Buyer One','commercial'=>['saved'=>true,'status'=>'Final','invoiceNo'=>'TEST/1','currency'=>'USD','date'=>'2026-01-01','netAmount'=>100]],
  ['id'=>'S2','contractRef'=>'EX2','seller'=>'TTI','buyer'=>'Example Buyer One','commercial'=>['saved'=>true,'status'=>'Final','invoiceNo'=>'TEST/2','currency'=>'USD','date'=>'2026-01-01','netAmount'=>200]]
 ]];
-$invoiceSource=['rows'=>[['id'=>'OLD','account'=>'1210','entity'=>'TTI','party'=>'Example Buyer One','amount'=>300]],'warnings'=>[]];
-$invoices=cfp_invoices($invoiceSource,$invoiceState,'2026-01-02',$exports);
-assert_party(count($invoices['rows'])===3&&array_sum(array_column($invoices['rows'],'amount'))===450.0,'Final issued invoices join recognized invoices once, replacing duplicate book receivables');
-assert_party(count(array_filter($invoices['rows'],static fn($r)=>!$r['recognized']))===2,'Unrecognized final invoices are explicit forecasts, not invented postings');
-echo "PASS final invoice cash flow: two issued invoices plus recognized buyer invoice, no duplicate trade-receivable total\n";
+// The buyer has an unrelated opening receivable and an issued invoice.
+$invoiceSource=['rows'=>[['id'=>'OLD','account'=>'1210','entity'=>'TTI','party'=>'Example Buyer One','amount'=>70]],'warnings'=>[]];
+$invoices=cfp_invoice_register($invoiceState,'2026-01-02',$exports);
+$result=cfp_invoices($invoiceSource,$invoices,'2026-01-02');
+assert_party(count($result['rows'])===4&&array_sum(array_column($result['rows'],'amount'))===520.0,
+    'An issued invoice preserves the unrelated opening receivable.');
+$journal=['entity'=>'TG','id'=>'POST-INVOICE'];
+assert_party(cfn_invoice_covered($journal,['account'=>'1210'],[],$invoices),'The confirmed recognition post is replaced by its invoice.');
+assert_party(cfn_invoice_covered(['entity'=>'TG','id'=>'COLLECTION'],['account'=>'1210','candidateId'=>'C'],[],$invoices),'The same invoice settlement is replaced once.');
+assert_party(!cfn_invoice_covered(['entity'=>'TTI','id'=>'COLLECTION'],['account'=>'1210','candidateId'=>'C'],[],$invoices),'Candidate matching must preserve the company.');
+assert_party(!cfn_invoice_covered(['entity'=>'TG','id'=>'OPENING'],['account'=>'1210','customer'=>'Example Buyer Two'],[],$invoices),'A shared party name cannot replace another booking.');
+echo "PASS invoice-specific replacement preserves unrelated opening balances and company scope\n";

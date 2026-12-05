@@ -352,6 +352,27 @@ function zp_salary_evidence_date(array $journal,string $to):bool {
     foreach($journal['lines']??[] as $line){if(!is_array($line)||!in_array((string)($line['account']??''),['6210','6220','7210','3200','6910','2140','2230','1230'],true))return false;$key=zp_salary_key($line,$journal);if($key===''||($group?substr($key,-7)!==$month:$key!==$id.'|'.$month))return false;}
     return true;
 }
+/**
+ * Owner-confirmed historical payroll allocations, recorded on 5 December 2026.
+ * Match the original voucher, company, date, account and amount before applying
+ * the reporting decision. Later corrections need their own evidence.
+ */
+function zp_confirmed_salary_only(array $journal,string $postId,float $cash,array $lines):bool {
+    $confirmed=[
+        'POST-2026-01010'=>['2026-10-02','2230',18500.],
+        'POST-2026-03290'=>['2026-11-02','6910',40000.],
+        'POST-2026-03291'=>['2026-11-02','6910',75000.]
+    ];
+    $decision=$confirmed[$postId]??null;
+    if(!$decision||($journal['entity']??'')!=='TTI'||($journal['sourceType']??'')!=='SALARY_ALLOCATED_PAYMENT')return false;
+    [$date,$account,$amount]=$decision;
+    if(($journal['date']??'')!==$date||abs($cash-$amount)>.005||count($lines)!==2)return false;
+    foreach($lines as $line){
+        if((string)($line['account']??'')===$account&&abs((float)($line['debit']??0)-$amount)<.005)return true;
+    }
+    return false;
+}
+
 function gm_zakat_payments(array $state,string $from,string $to,string $entity='TTI'):array {
     $rows=[];$total=0.;$warnings=[];$salary=[];$salaryGross=[];$salaryCashPaid=[];
     // An accrual is not payment. Payroll cash can settle several components and
@@ -375,6 +396,16 @@ function gm_zakat_payments(array $state,string $from,string $to,string $entity='
         foreach($nonCash as $net){$nonCashCredit+=max(0,-$net);$nonCashDebit+=max(0,$net);}
         if($payroll){$salaryKnown=(bool)$payrollKeys;foreach($payrollKeys as $key=>$unused){if(!array_key_exists($key,$salary))$salaryKnown=false;elseif($salary[$key]>.005)$salaryZakat=true;}}
         if((!$valid||abs($debits-$credits)>.005)&&($hasZakat||$payroll)&&(!zp_valid_date($date)||($date>=$from&&$date<=$to))){$warnings[]='Reconcile the invalid or unbalanced Zakat source Post '.$postId.' before reporting paid expense.';continue;}
+        if($payroll&&!$hasZakat&&$valid&&abs($debits-$credits)<.005){
+            if(zp_confirmed_salary_only($j,$postId,$cash,(array)$j['lines']))continue;
+            // Dedicated remuneration paid directly to its account has no
+            // payroll-liability component to allocate to Zakat.
+            $onlyRemuneration=true;
+            foreach((array)$j['lines'] as $line){
+                if(!in_array((string)($line['account']??''),['1110','1120','6910'],true))$onlyRemuneration=false;
+            }
+            if($onlyRemuneration&&abs($cash)>.005)continue;
+        }
         // A proven advance posts only a receivable and cash/bank. It is not a
         // salary/Zakat settlement, even when the employee has monthly Zakat.
         if($advanceOnly&&!$hasZakat&&$valid&&abs($debits-$credits)<.005){$payroll=false;$salaryZakat=false;$salaryKnown=true;}
