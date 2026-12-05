@@ -37,7 +37,7 @@ function ee_actuals(array $s,string $entity,?array $user=null):array {
         $rate=$base/$quantity; // Derive a per-unit rate; never use a full bill as a unit price.
         $date=(string)($b['sellerInvoiceDate']??$b['billDate']??$b['invoiceDate']??$b['date']??'');
         if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$date))continue;
-        $out[]=['key'=>$collection.'|'.$id,'supplier'=>(string)($b['supplier']??$b['vendor']??$b['payee']??$b['broker']??''),'reference'=>(string)($b['sellerInvoice']??$b['billNo']??$b['invoiceNo']??$id),'date'=>$date,'currency'=>$currency,'packingSize'=>(string)($b['packingSize']??''),'specification'=>(string)($b['bagType']??$b['category']??'OTHER'),'bagType'=>(string)($b['bagType']??''),'amount'=>$amount,'quantity'=>$quantity,'unitRate'=>round($rate,8),'taxRate'=>$tax,'whtRate'=>isset($b['whtRate'])?(float)$b['whtRate']:null,'journalIds'=>$live];
+        $out[]=['key'=>$collection.'|'.$id,'supplier'=>(string)($b['supplier']??$b['vendor']??$b['payee']??$b['broker']??''),'reference'=>(string)($b['sellerInvoice']??$b['billNo']??$b['invoiceNo']??$id),'date'=>$date,'currency'=>$currency,'packingSize'=>(string)($b['packingSize']??''),'specification'=>(string)($b['bagType']??$b['category']??'OTHER'),'bagType'=>(string)($b['bagType']??''),'brand'=>(string)($b['brand']??$meta['brand']??''),'amount'=>$amount,'quantity'=>$quantity,'unitRate'=>round($rate,8),'taxRate'=>$tax,'whtRate'=>isset($b['whtRate'])?(float)$b['whtRate']:null,'journalIds'=>$live];
     }
     usort($out,static fn($a,$b)=>strcmp($b['date'],$a['date'])?:strcmp($b['key'],$a['key']));return $out;
 }

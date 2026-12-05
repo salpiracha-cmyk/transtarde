@@ -38,7 +38,12 @@ function cfn_source(array $source,array $state,string $date,array $masters):arra
     $bankCurrencies=[];foreach($masters as $master){$v=array_values((array)($master['values']??[]));$bankCurrencies[(string)($master['id']??'')]=strtoupper((string)($v[7]??''));}
     foreach((array)($state['journals']??[]) as $postId=>$j){
         if(!in_array($j['status']??'',['Posted','Posted / Bill Pending'],true)||!mr_valid_date((string)($j['date']??''))||$j['date']>$date)continue;
+        $parent=$state['journals'][$j['reversalOf']??'']??[];
+        $sourceType=$j['meta']['originalSourceType']??$parent['meta']['originalSourceType']??$parent['sourceType']??$j['sourceType']??'';
         foreach((array)($j['lines']??[]) as $lineIndex=>$line){
+            // Asset instalments affect bank cash. Their restricted asset control
+            // is not an unallocated supplier advance or a second cash outflow.
+            if(($line['account']??'')==='2140'&&in_array($sourceType,['ASSET_PURCHASE','ASSET_PAYMENT'],true))continue;
             $base=$bases[cfn_identity($j,$line)]??null;if(!$base||!empty($base['excluded']))continue;
             $line=cfn_receivable_line($state,$j,$line,$lineIndex);$targetId=cfn_identity($j,$line);
             if(($line['account']??'')==='1110'&&!empty($base['bankAccountId'])){$identityLine=$line;unset($identityLine['party'],$identityLine['partyName'],$identityLine['supplier'],$identityLine['broker'],$identityLine['customer']);$identityLine['counterparty']='';$targetId=cfn_identity($j,$identityLine);$base['party']='';$base['label']=$base['bankLabel']!==''?'Bank Accounts — '.$base['bankLabel']:$base['label'];}

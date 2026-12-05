@@ -90,3 +90,15 @@ $before=serialize($historical);$view=gm_financial_source($historical,'2026-08-01
 near($bankRows[0]['amount'],-80.,'Directors historical cash flow counts a corrected bank payment once');
 if($before!==serialize($historical))throw new RuntimeException('Cash-flow amendment projection must preserve original journals');
 echo "PASS historical Directors cash-flow amendment agrees with ledger without source writes\n";
+
+$assetBooks=['journals'=>[
+    'PAY'=>['id'=>'PAY','entity'=>'TG','date'=>'2026-07-02','status'=>'Posted','sourceType'=>'ASSET_PAYMENT',
+        'lines'=>[['account'=>'2140','debit'=>3890,'credit'=>0],['account'=>'1110','debit'=>0,'credit'=>3890]]],
+    'UNKNOWN'=>['id'=>'UNKNOWN','entity'=>'TG','date'=>'2026-07-02','status'=>'Posted','sourceType'=>'JOURNAL',
+        'lines'=>[['account'=>'2140','debit'=>125,'credit'=>0],['account'=>'1110','debit'=>0,'credit'=>125]]],
+]];
+$assetFlow=gm_cashflow_source($assetBooks,'2026-10-01',[],[],[]);
+$bank=array_values(array_filter($assetFlow['rows'],static fn($row)=>$row['account']==='1110'&&!$row['excluded']));
+near(array_sum(array_column($bank,'amount')),-4015,'Asset instalment still reduces actual bank cash');
+if(str_contains(implode(' ', $assetFlow['warnings']),'PAY')||!str_contains(implode(' ', $assetFlow['warnings']),'UNKNOWN'))
+    throw new RuntimeException('Asset payments must not trigger a supplier identity warning, while unresolved trade amounts still do');

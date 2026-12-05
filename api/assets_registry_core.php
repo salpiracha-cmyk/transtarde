@@ -43,13 +43,28 @@ function far_schedule(array $a):array {
     foreach($a['schedule'] as $r){$applied=min($paid,$r['amountCents']);$paid-=$applied;$rows[]=$r+['paidCents'=>$applied,'balanceCents'=>$r['amountCents']-$applied];}return $rows;
 }
 function far_visible(array $a,bool $director):bool {return $director||($a['type']??'')!=='PROPERTY'||!far_totals($a)['fullyPaid']||!empty($a['reopened']);}
-function far_view(array $a,bool $director):array {
+function far_view(array $a,bool $director,array $journals=[]):array {
     $out=$a+far_totals($a);$out['schedule']=far_schedule($a);
+    foreach($out['payments'] as &$payment){
+        $original=$journals[$payment['journalId']??'']??[];$effective=$original;$seen=[];
+        while(!empty($effective['amendedByPostId'])){
+            $nextId=(string)$effective['amendedByPostId'];$next=$journals[$nextId]??[];
+            if(isset($seen[$nextId])||($next['meta']['amendmentOfPostId']??'')!==($effective['id']??null)||
+                ($next['entity']??'')!==$a['entity']||($next['status']??'')!=='Posted')break;
+            $seen[$nextId]=true;$effective=$next;
+        }
+        if($original===$effective||!empty($effective['reversedByPostId']))continue;
+        $movement=0;
+        foreach((array)($effective['lines']??[]) as $line)if(in_array($line['account']??'',['1110','1120'],true))
+            $movement+=(int)round(100*((float)($line['credit']??0)-(float)($line['debit']??0)));
+        if($movement===$payment['amountCents'])$payment['date']=$effective['date'];
+    }
+    unset($payment);
     if(!$director){unset($out['privateNotes'],$out['documentReferences'],$out['reopenReason']);}
     return $out;
 }
 function far_payload(array $s,string $e,bool $director):array {
-    $rows=[];foreach((array)($s['managedAssets']??[]) as $a)if($a['entity']===$e&&far_visible($a,$director))$rows[]=far_view($a,$director);
+    $rows=[];foreach((array)($s['managedAssets']??[]) as $a)if($a['entity']===$e&&far_visible($a,$director))$rows[]=far_view($a,$director,(array)($s['journals']??[]));
     usort($rows,static fn($a,$b)=>strcmp($b['id'],$a['id']));
     // Accounts receipts deliberately contain no property name, amount, location or ownership data.
     $posts=array_values(array_filter((array)($s['assetRegistrationPosts']??[]),static fn($p)=>$p['entity']===$e));
