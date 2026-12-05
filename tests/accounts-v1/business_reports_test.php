@@ -103,3 +103,16 @@ near($both['documentNetKg'],28000,'Separate document net weight');
 near($both['documentGrossKg'],28061.60,'Separate document gross weight');
 check($documentsOnly['weighbridgeKg']===null&&$documentsOnly['stockOutKg']===null&&$millOnly['inExports']===false,'Identify one-sided links and leave unavailable figures blank');
 echo "PASS shipment weight source, date and B/L workflow reconciliation\n";
+
+$nativePlan=['id'=>'LOT-A','containers'=>1,'millActuals'=>[$lotWithDraft['millActuals'][0]],'bl'=>['draftSaved'=>true]];
+$nativeLoading=[['id'=>'LOAD1','_ttShipmentId'=>'LOT-A','totalContainers'=>1,'status'=>'Active',
+    'containers'=>[['container'=>'ABCD123456-7','weight'=>27914,'date'=>'2026-12-05','loadingComplete'=>true]]]];
+$nativeValues=static fn(array $rows):array=>['tt30ship'=>json_encode($rows,JSON_THROW_ON_ERROR)];
+check(br_loading_documents($nativePlan,$nativeValues($nativeLoading),'2026-12-05')['loadingComplete'],'Milling completed all planned containers without an outside-loading flag.');
+check(!br_loading_documents($nativePlan,$nativeValues($nativeLoading),'2026-12-04')['loadingComplete'],'Exclude loading recorded after the report date.');
+$nativeLoading[0]['containers'][0]['loadingComplete']=false;
+check(!br_loading_documents($nativePlan,$nativeValues($nativeLoading),'2026-12-05')['loadingComplete'],'A saved container number and weight are insufficient for an incomplete native entry.');
+$nativeLoading[0]['containers'][0]['loadingComplete']=true;
+$nativeLoading[]=['id'=>'LOAD2','_ttShipmentId'=>'LOT-A','totalContainers'=>1,'status'=>'Active','containers'=>[]];
+check(!br_loading_documents($nativePlan,$nativeValues($nativeLoading),'2026-12-05')['loadingComplete'],'An unfinished assigned allocation keeps a co-loaded shipment open.');
+echo "PASS native and outside loading completion use their own sources\n";
