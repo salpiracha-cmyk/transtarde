@@ -7,7 +7,7 @@ function pkrTotal(rows){
  const presentation=window.TT_CASHFLOW_PRESENTATION,rates=conversionRates(),result=presentation.total(rows,rates);
  if(result.amount!==null)return 'PKR '+money(result.amount);
  const priced=rows.filter(row=>presentation.amountPKR(row,rates)!==null);
- return priced.length?'PKR '+money(presentation.total(priced,rates).amount)+' priced':'Rate / amount required';
+ return priced.length?'PKR '+money(presentation.total(priced,rates).amount)+' priced · Rate / amount required':'Rate / amount required';
 }
 // Bank source rows retain their journal-party identities for saved assessments.
 // Combine those rows only for this bank-balance display and its CSV.
