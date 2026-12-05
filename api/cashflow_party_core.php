@@ -14,6 +14,10 @@ function cfp_books(array $state,array $masters):array {
             $code=(string)($line['account']??'');if(!in_array($code,['1210','1220','1230','1240','1250','2110','2120','2130','2140','2190','2210','2500','2510'],true))continue;
             $party=cfp_name($line);$candidate=$state['exportCandidates'][(string)($line['candidateId']??$line['sourceCandidateId']??$meta['candidateId']??'')]??[];
             $bill=$state['commodityBills'][(string)($line['billId']??$meta['billId']??'')]??[];
+            if($code==='2210'&&in_array($meta['originalSourceType']??$j['sourceType']??'',['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL','COMMODITY_BILL_VERIFIED'],true)){
+                require_once __DIR__.'/fellow_exporter_exposure.php';
+                $party=fe_exposure_grni_party($state,$j)?:$party;
+            }
             if($party===''&&in_array($meta['originalSourceType']??$j['sourceType']??'',['COMMODITY_BILL_VERIFIED'],true))$party=trim((string)(in_array($code,['2110','2210'],true)?($bill['relationshipName']??$meta['relationshipName']??''):($code==='2120'?($bill['broker']??$meta['broker']??''):'')));
             if($party===''&&$code==='1210')$party=cfp_name($candidate)?:cfp_name((array)($candidate['meta']??[]));
             foreach(['supplierBillId'=>'supplierBills','bagBillId'=>'bagSupplierBills','purchaseId'=>'otherPurchases','billId'=>'commodityBills','receiptId'=>'exportReceipts'] as $field=>$collection)if($party==='')$party=cfp_name((array)($state[$collection][(string)($line[$field]??$meta[$field]??'')]??[]));

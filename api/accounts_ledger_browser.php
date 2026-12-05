@@ -286,7 +286,10 @@ foreach($journals as $journal){
         if($category==='party'){
             if(!isset($partyAccounts[$code]))continue;
             $explicitParty=alb_party_name($line);
-            if($outsideAccrual)$explicitParty=trim((string)(($meta['supplier']??'')?:($meta['party']??'')));
+            if($code==='2210'&&($outsideAccrual||($meta['originalSourceType']??$journal['sourceType']??'')==='COMMODITY_BILL_VERIFIED')){
+                require_once __DIR__.'/fellow_exporter_exposure.php';
+                $explicitParty=fe_exposure_grni_party($store,$journal)?:$explicitParty;
+            }
             if($code==='2210'&&$explicitParty==='')continue;
             $commodityBill=(array)($store['commodityBills'][(string)($meta['billId']??'')]??[]);
             if($explicitParty===''&&in_array($journal['meta']['originalSourceType']??$journal['sourceType']??'',['COMMODITY_BILL_VERIFIED'],true)){
