@@ -44,9 +44,15 @@ $client=hash_hmac('sha256',$password,$token);
 function office_backup_json(array $value,int $status=200):void {
     http_response_code($status);header('Content-Type: application/json; charset=UTF-8');echo json_encode($value,JSON_THROW_ON_ERROR);
 }
-if($action==='info'){
+$revision=null;
+if($action==='info'||($action==='prepare'&&$scope!=='full')){
     $revision=trim((string)@file_get_contents(dirname(__DIR__).'/.transtrade-release'));
     if(!preg_match('/^[a-f0-9]{40}$/D',$revision))office_backup_error(503,'The deployed software revision is unavailable.');
+}
+if($action==='prepare'&&isset($body['softwareRevision'])&&$body['softwareRevision']!==$revision){
+    office_backup_error(412,'The deployed software revision changed. Check the current revision before retrying.');
+}
+if($action==='info'){
     office_backup_json(['ok'=>true,'softwareRevision'=>$revision,'backgroundWorker'=>$workerMode]);exit;
 }
 $jobLock=null;$workLock=null;
@@ -72,7 +78,7 @@ try {
         if(($m['state']??'')==='preparing'){
             if(!hash_equals((string)($m['client']??''),$client))office_backup_error(409,'Another backup is being prepared.');
             if(empty($m['worker']))office_backup_error(409,'Finish the previous backup before switching.');
-        }elseif(($m['state']??'')==='ready'&&hash_equals((string)($m['client']??''),$client)&&time()-(int)$m['readyAt']<900&&tt_office_job_identity(tt_office_job_dir().'/transfer.zip')===$m['identity']){
+        }elseif(($m['state']??'')==='ready'&&hash_equals((string)($m['client']??''),$client)&&($revision===null||($m['softwareRevision']??null)===$revision)&&time()-(int)$m['readyAt']<900&&tt_office_job_identity(tt_office_job_dir().'/transfer.zip')===$m['identity']){
             // Resume a verified transfer after a connection interruption.
         }else{
             $m=['id'=>bin2hex(random_bytes(16)),'client'=>$client,'state'=>'preparing','stage'=>'queued','createdAt'=>time(),'worker'=>true];
@@ -89,7 +95,7 @@ try {
         if(($m['state']??'')==='preparing'&&time()-(int)($m['progressAt']??$m['createdAt']??0)<1200&&!hash_equals((string)($m['client']??''),$client))office_backup_error(409,'Another office backup is being prepared. Retry shortly.');
         if(($m['state']??'')==='preparing'&&(($m['stage']??'')==='verifying'||(($m['stage']??'')==='building'&&!empty($m['batchBuild'])))&&hash_equals((string)($m['client']??''),$client)){
             office_backup_json(tt_office_job_public($m),202);
-        }elseif(($m['state']??'')==='ready'&&hash_equals((string)($m['client']??''),$client)&&time()-(int)$m['readyAt']<900&&tt_office_job_identity(tt_office_job_dir().'/transfer.zip')===$m['identity']){
+        }elseif(($m['state']??'')==='ready'&&hash_equals((string)($m['client']??''),$client)&&($revision===null||($m['softwareRevision']??null)===$revision)&&time()-(int)$m['readyAt']<900&&tt_office_job_identity(tt_office_job_dir().'/transfer.zip')===$m['identity']){
             office_backup_json(tt_office_job_public($m));
         }else{
             $workLock=tt_backup_work_lock();if(!$workLock){header('Retry-After: 5');office_backup_error(409,'Another archive is being prepared. Retry shortly.');}

@@ -32,7 +32,10 @@ function tt_office_job_public(array $m):array {
     if(!empty($m['worker']))$out+=['pollAfterSeconds'=>30,'progressAt'=>(int)($m['progressAt']??$m['createdAt']??0)];
     if(empty($m['worker'])&&!empty($m['batchBuild']))$out+=['pollAfterSeconds'=>1,'progressAt'=>(int)($m['progressAt']??$m['createdAt']??0)];
     if(($m['stage']??'')==='verifying')$out+=['verifiedFiles'=>(int)($m['verifiedFiles']??0),'totalFiles'=>(int)($m['totalFiles']??0)];
-    if($m['state']==='ready')$out+=['length'=>$m['length'],'sha256'=>$m['sha256'],'chunkBytes'=>4194304];
+    if($m['state']==='ready'){
+        $out+=['length'=>$m['length'],'sha256'=>$m['sha256'],'chunkBytes'=>4194304];
+        if(isset($m['softwareRevision']))$out['softwareRevision']=$m['softwareRevision'];
+    }
     if($m['state']==='failed')$out['error']='Server backup preparation failed; previous completed backups were preserved. Reference: '.($m['errorCode']??'PREPARATION');
     return $out;
 }
@@ -99,7 +102,7 @@ function tt_office_job_verify_step(array $m,string $password,int $maxEntries=200
             // Atomic promotion on the same filesystem preserves the previous
             // verified transfer on every build, authentication or integrity failure.
             if(!rename($candidate,$target))throw new RuntimeException('Cannot commit verified transfer');chmod($target,0600);
-            $m['state']=$m['stage']='ready';$m['readyAt']=time();$m['length']=$size;$m['sha256']=$hash;$m['identity']=tt_office_job_identity($target);unset($m['candidateIdentity']);
+            $m['state']=$m['stage']='ready';$m['softwareRevision']=$manifest['softwareRevision']??null;$m['readyAt']=time();$m['length']=$size;$m['sha256']=$hash;$m['identity']=tt_office_job_identity($target);unset($m['candidateIdentity']);
         }
         tt_office_job_write($m);return $m;
     }catch(Throwable $e){return tt_office_job_failure($m,$e);}

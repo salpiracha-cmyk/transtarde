@@ -36,6 +36,19 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(bytes(result), payload)
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][1]['offset'], calls[1][1]['offset'])
+    def test_incompatible_ready_archive_is_rejected_before_download(self):
+        config = {'expectedSoftwareRevision': 'a'*40}
+        stale = {'ok': True, 'state': 'ready', 'softwareRevision': 'b'*40}
+        with patch.object(agent, 'backup_job_json', return_value=stale) as fetch:
+            with self.assertRaises(agent.BackupRevisionChanged):
+                agent.open_backup_response(config)
+        fetch.assert_called_once_with(config, 'prepare', {'softwareRevision': 'a'*40})
+
+    def test_release_change_restarts_pair_instead_of_retrying_transfer(self):
+        with patch.object(agent, 'run_backup', side_effect=[agent.BackupRevisionChanged('stale'), 0]) as run, patch.object(agent.time, 'sleep'):
+            self.assertEqual(agent.run(None), 0)
+        self.assertEqual(run.call_count, 2)
+
     def test_worker_poll_interval_is_honoured_without_overlap(self):
         preparing={'ok':True,'job':'a'*32,'state':'preparing','pollAfterSeconds':30}
         ready=dict(preparing,state='ready',length=1,sha256='b'*64)

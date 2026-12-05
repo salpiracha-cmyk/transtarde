@@ -586,11 +586,11 @@ function tt_backup_business_payloads(): array {
 
 function tt_backup_manifest(string $type,array $files,array $extra=[]):array{$inventory=[];foreach($files as $rel=>$path)$inventory[]=['path'=>$rel,'size'=>is_file($path)?filesize($path):0,'sha256'=>is_file($path)?hash_file('sha256',$path):''];return array_merge(['schema'=>TT_BACKUP_SCHEMA,'application'=>'Transtrade','appVersion'=>TT_BACKUP_APP_VERSION,'type'=>$type,'createdAt'=>gmdate('c'),'recoveryFileCount'=>count($inventory),'recoveryFiles'=>$inventory],$extra);}
 function tt_backup_derive_key(string $password,string $salt,int $iterations):string{if(strlen($password)<12)throw new InvalidArgumentException('Recovery ZIP password must contain at least 12 characters.');return hash_pbkdf2('sha256',$password,$salt,$iterations,32,true);}
-function tt_backup_encrypt(string $plain,string $key,bool $compress=false):array{
+function tt_backup_encrypt(string $plain,string $key,bool $compress=false,int $level=6):array{
     if(!function_exists('openssl_encrypt'))throw new RuntimeException('OpenSSL encryption is not available on this server.');
     $encoded=$plain;$compression='';
     if($compress&&$plain!==''){
-        $packed=gzdeflate($plain,6);if($packed===false)throw new RuntimeException('Recovery compression failed.');
+        $packed=gzdeflate($plain,$level);if($packed===false)throw new RuntimeException('Recovery compression failed.');
         if(strlen($packed)<strlen($plain)){$encoded=$packed;$compression='deflate';}
     }
     $nonce=random_bytes(12);$tag='';$aad=$compression==='deflate'?'TRANSTRADE-BACKUP-DEFLATE':'TRANSTRADE-BACKUP';
@@ -1229,12 +1229,13 @@ function tt_backup_build_step(string $dir,string $password,int $maxBytes=6710886
     $p=tt_backup_build_state($dir);if(!isset($p['zip']))throw new RuntimeException('Archive plan incomplete.');
     $key=tt_backup_derive_key($password,base64_decode($p['salt'],true),200000);
     $zip=new TT_SimpleZipWriter($dir.'/build.zip',$p['zip']);$bytes=0;$start=microtime(true);
+    $officeBackup=in_array($p['scope'],['data','software'],true)&&str_starts_with(basename($dir),'.office-transfer-');
     try{
         while($p['index']<count($p['files'])){
             $f=&$p['files'][$p['index']];$path=$f['path'];tt_backup_assert_build_source($f,$p['offset']);
             $h=fopen($path,'rb');if(!$h)throw new RuntimeException('Archive source unavailable.');
             try{if(fseek($h,$p['offset'])!==0)throw new RuntimeException('Invalid archive cursor.');$plain=fread($h,1048576);if($plain===false)throw new RuntimeException('Cannot read archive source.');}finally{fclose($h);}
-            $enc=tt_backup_encrypt($plain,$key,$f['compress']);$stored='Encrypted/'.str_pad((string)$p['counter']++,6,'0',STR_PAD_LEFT).'.bin';
+            $enc=tt_backup_encrypt($plain,$key,$f['compress'],$officeBackup?1:6);$stored='Encrypted/'.str_pad((string)$p['counter']++,6,'0',STR_PAD_LEFT).'.bin';
             $zip->addString($stored,$enc['cipher'],false);unset($enc['cipher']);$enc['stored']=$stored;$p['chunks'][]=$enc;
             $n=strlen($plain);$p['offset']+=$n;$bytes+=$n;
             if($p['offset']>=(int)$f['identity']['size']){
