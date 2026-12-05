@@ -12,6 +12,30 @@ function alv_cash_id(array $line,string $entity):string {
 
 function alv_posted(array $journal):bool {return ($journal['status']??'')==='Posted'||(($journal['status']??'')==='Posted / Bill Pending'&&($journal['sourceType']??'')==='EX_MILL_PURCHASE_LIABILITY');}
 
+/** Use the original lifting party on both sides of the Goods Received Not Invoiced control. */
+function alv_exmill_grni_party(array $books,array $journal):string {
+    $meta=$journal['meta']??[];
+    $type=$journal['sourceType']??'';
+    if(in_array($type,['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL'],true)&&!empty($meta['shipmentId'])){
+        return trim((string)(($meta['supplier']??'')?:($meta['party']??'')));
+    }
+    if(($meta['originalSourceType']??$type)!=='COMMODITY_BILL_VERIFIED')return '';
+    $bill=$books['commodityBills'][$meta['billId']??'']??[];
+    $allocations=(array)($bill['receiptAllocations']??$meta['receiptAllocations']??[]);
+    $party='';
+    foreach($allocations as $allocation){
+        if(($allocation['component']??'')==='BROKERAGE')continue;
+        $event=$books['events'][$allocation['eventId']??'']??[];
+        $receipt=$books['journals'][$event['journalId']??'']??[];
+        if(($receipt['entity']??'')!==($journal['entity']??'')||($receipt['sourceType']??'')!=='EX_MILL_PURCHASE_LIABILITY'||
+            ($receipt['meta']['sourceKey']??'')!==($allocation['sourceKey']??null))return '';
+        $name=alv_exmill_grni_party($books,$receipt);
+        if($name===''||($party!==''&&strcasecmp($name,$party)!==0))return '';
+        $party=$name;
+    }
+    return $party;
+}
+
 /** Correct effective cancellation dates of proven amendments/deletions in report copies.
  * Legacy expense edits cancelled on the edit day, double-counting backdated
  * replacements in earlier reports. Stored dates, createdAt and audit stay intact.

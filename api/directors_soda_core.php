@@ -17,7 +17,10 @@ function dt_validate_arrangement(array &$d,array $b):void {
     $actual=$b['bagDeductionPKR']??null;$d['bagDeductionPKR']=$local&&$actual!==null&&$actual!==''?gm_number($actual,'confirmed total bags deduction for loaded goods'):null;
     $yield=$b['recoveryPct']??null;$d['recoveryPct']=$local&&$yield!==null&&$yield!==''?dt_positive($yield,'expected final-rice recovery percentage'):null;
     if(($d['recoveryPct']??0)>100)throw new DomainException('Final-rice recovery cannot exceed 100%.');
-    $d['goodsEstimatePKRPerMT']=$partnership?gm_number($b['goodsEstimatePKRPerMT']??0,'supplier goods cost estimate per MT'):0.;
+    $goodsUnit=dt_enum($b['goodsEstimateUnit']??'MT',['MT','KG'],'supplier rice rate unit');
+    $hasGoodsEstimate=$partnership||$d['arrangement']==='MARGIN';
+    if($hasGoodsEstimate&&isset($b['goodsEstimateUnit']))$d['goodsEstimateUnit']=$goodsUnit;
+    $d['goodsEstimatePKRPerMT']=$hasGoodsEstimate?gm_number($b['goodsEstimatePKRPerMT']??0,'supplier goods cost estimate')*($goodsUnit==='KG'?1000:1):0.;
     $share=$b['partnerSharePct']??null;$d['partnerSharePct']=$partnership?($share===null||$share===''?null:gm_number($share,'fellow exporter share')):0.;
     if($private){
         if($d['direction']!=='PURCHASE'||$d['currency']!=='USD')throw new DomainException('Private-margin partnership requires a USD purchase linked to our shipment.');
@@ -77,11 +80,37 @@ function dt_raw_cover(array $s,string $date):array {
 }
 /** Add only loaded, unposted estimates; book receipts/payables already belong to the source. */
 function dt_loaded_cashflow(array $source,array $s,array $root,array $values,string $date):array {
-    $native=se_rows($values,'tt35exportersale');
-    foreach(['TTI','BRM'] as $entity){$lots=dt_lots($root,$entity);foreach(dt_cashflow($s,$lots,$entity,$date,$native) as $f){$d=$s['exporterDeals'][$f['id']]??null;if(!$d||!in_array($d['arrangement'],['EX_MILL','PARTNERSHIP','PARTNERSHIP_MARGIN','MARGIN'],true))continue;
-        $n=$f['loadedForecastOnlyPKR'];$missing=empty($f['estimateComplete']);if(abs($n)<.005&&!$missing)continue;$row=se_row('SODA|'.$d['id'],$entity,$d['party'],$d['party'].' — SODA '.($d['reference']?:$d['id']).' · ESTIMATE · '.($f['remainingMT']>0?'partial loading ':'loaded ').$f['loadedMT'].' / '.$d['quantityMT'].' MT','PKR',abs($n),$date,'Loaded quantity estimate less posted settlement; receipts and payments remain in the original party balance.',['account'=>$d['direction']==='SALE'?'1230':'2140','exporterDealId'=>$d['id'],'estimateStatus'=>'ESTIMATE','narration'=>'Estimated net '.($d['direction']==='SALE'?'receipt':'payment').' for saved loading; posted settlements replace this estimate.']);$row['amount']=$row['originalAmount']=$missing?null:$n;$source['rows'][]=$row;
-        foreach($f['warnings'] as $warning)$source['warnings'][]=$d['party'].' — '.$warning;
-    }}return $source;
+    require_once __DIR__.'/fellow_exporter_exposure.php';
+    foreach(['TTI','BRM'] as $entity){
+        $groups=[];
+        foreach(fe_exposure_rows($s,$root,$values,$entity,$date) as $line)$groups[$line['dealId']][]=$line;
+        foreach($groups as $id=>$lines){
+            $first=$lines[0];$known=array_values(array_filter($lines,static fn($r)=>$r['amount']!==null));
+            $pending=array_values(array_filter($lines,static fn($r)=>$r['amount']===null));
+            if($known){
+                $posted=0.;$postIds=[];
+                foreach($source['rows'] as &$book){
+                    if(($book['exporterDealId']??'')!==$id||$book['entity']!==$entity||$book['currency']!=='PKR'||!empty($book['excluded'])||$book['amount']===null)continue;
+                    $posted+=$book['amount'];$postIds=array_merge($postIds,$book['postIds']??[]);
+                    $book['excluded']=true;$book['reason']='Included once in the net SODA cash-flow row.';
+                }unset($book);
+                $estimated=round(array_sum(array_column($known,'amount')),2);$net=round($posted+$estimated,2);
+                $section=$net>=0?'customers':'estimates';
+                $deal=$s['exporterDeals'][$id]??[];
+                $loaded=array_sum(array_column(array_filter($known,static fn($r)=>!str_starts_with($r['label'],'Partner')&&!str_starts_with($r['label'],'Fellow exporter expenses')),'quantityKg'))/1000;
+                $reference=$first['party'].' — SODA '.$first['reference'].' · '.($loaded<($deal['quantityMT']??0)?'partial loading':'loaded').($loaded>0?' · '.$loaded.' MT':'');
+                $row=se_row('SODA|'.$id,$entity,$first['party'],$reference,'PKR',abs($net),$date,'Saved loading and posted amounts in the same party account.',
+                    ['account'=>$net>=0?'1230':'2140','cashflowSection'=>$section,'exporterDealId'=>$id,'estimateStatus'=>'ESTIMATE',
+                    'postedAmount'=>round($posted,2),'estimatedAmount'=>$estimated,'estimateLines'=>$known,'postIds'=>array_values(array_unique($postIds))]);
+                $row['amount']=$row['originalAmount']=$net;$source['rows'][]=$row;
+            }
+            foreach($pending as $line){
+                $source['rows'][]=se_row($line['id'],$entity,$line['party'],$line['party'].' — '.$line['label'],'PKR',null,$line['date'],$line['issue'],
+                    ['account'=>'2140','exporterDealId'=>$id,'estimateStatus'=>'ESTIMATE','reviewRequired'=>true,'estimateLines'=>[$line]]);
+            }
+        }
+    }
+    return $source;
 }
 
 require_once __DIR__.'/directors_soda_production.php';

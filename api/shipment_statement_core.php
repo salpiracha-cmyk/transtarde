@@ -62,24 +62,25 @@ function ss_expenses(array $s,array $lot,array $candidates,string $date,array $r
     foreach((array)($s['supplierBills']??[]) as $b){if(!in_array($b['entity']??'',[ $lot['costEntity'],$lot['seller']],true)||alv_record_hidden($b,$hidden)||($b['billDate']??'')>$date)continue;$record=(array)($b['sourceRecord']??[]);$parts=(array)($record['shipmentSections']??$record['lines']??[]);$amount=0.;$matched=false;
         if($parts){foreach($parts as $part)if(ss_link($part,$lot,$ids)){$amount+=(float)($part['amount']??0);$matched=true;}}elseif(ss_link($record,$lot,$ids)||ss_link($b,$lot,$ids)){$amount=(float)($b['supplierPayableTotal']??0);$matched=true;}
         if(!$matched)continue;$posts=(array)($b['postingJournalIds']??(!empty($b['journalId'])?[$b['journalId']]:[]));
-        try{sp_bill_evidence($s,$b,$b['entity']);foreach($posts as $pid){$j=$s['journals'][$pid]??[];if(empty($b['billDate'])||empty($j['date'])||$j['date']>$date)throw new DomainException('Bill '.$b['id'].' has an undated or later posting; historical allocation requires review.');$used[$pid]=true;}}catch(DomainException $e){$holds[]=$e->getMessage();continue;}
+        $caption=ucfirst(strtolower($b['category']??'Shipment expense')).' · '.($b['vendor']??$b['supplier']??$b['id']);
+        try{sp_bill_evidence($s,$b,$b['entity']);foreach($posts as $pid){$j=$s['journals'][$pid]??[];if(empty($b['billDate'])||empty($j['date'])||$j['date']>$date)throw new DomainException('Bill '.$b['id'].' has an undated or later posting; historical allocation requires review.');$used[$pid]=true;}}catch(DomainException $e){$holds[]=$e->getMessage();$rows[]=ss_line($caption,null,null,$mt,$b['id'],'Review required · '.$e->getMessage())+['section'=>'EXPENSE','kind'=>$b['category']??'OTHER'];continue;}
         if($parts&&count($parts)===1)$amount=(float)$b['supplierPayableTotal'];elseif($parts&&abs(array_sum(array_column($parts,'amount'))-(float)$b['supplierPayableTotal'])>.005)$holds[]='Bill '.$b['id'].' has an unallocated invoice adjustment.';
         $cur=$b['entity']==='TG'?'AED':'PKR';$fx=$cur==='PKR'?1:($rates[$cur]??null);if(!$fx)$holds[]='TG expense '.$b['id'].' needs AED/PKR conversion.';
-        $rows[]=ss_line(ucfirst(strtolower($b['category']??'Shipment expense')).' · '.($b['vendor']??$b['supplier']??$b['id']),null,$fx?-$amount*$fx:null,$mt,implode(', ',$posts),$cur==='PKR'?'Posted bill':'Posted AED bill / saved report FX');
+        $rows[]=ss_line($caption,null,$fx?-$amount*$fx:null,$mt,implode(', ',$posts),$cur==='PKR'?'Posted bill':'Posted AED bill / saved report FX')+['section'=>'EXPENSE','kind'=>$b['category']??'OTHER'];
     }
     $shared=sp_fellow_shared_expenses($s,$lot['costEntity'],$hidden,sp_active_reversals($s,$hidden));
     foreach((array)($s['exporterExpenseAllocations']??[]) as $a){if(($a['entity']??'')!==$lot['costEntity']||!($a['active']??true)||($a['shipmentId']??'')!==$lot['id'])continue;
         if(($a['date']??'')>$date||($s['journals'][$a['postId']]['date']??'')>$date)continue;
         if($shared['holds']){$holds=array_merge($holds,$shared['holds']);continue;}
-        $used[$a['postId']]=true;$rows[]=ss_line('Allocated '.strtolower($a['category']).' expense',null,-(float)$a['amountPKR'],$mt,$a['sourceId'].' · '.$a['postId'],'Original posted shared cost / explicit allocation');
+        $used[$a['postId']]=true;$rows[]=ss_line('Allocated '.strtolower($a['category']).' expense',null,-(float)$a['amountPKR'],$mt,$a['sourceId'].' · '.$a['postId'],'Original posted shared cost / explicit allocation')+['section'=>'EXPENSE','kind'=>$a['category']];
     }
     foreach((array)($s['journals']??[]) as $id=>$j){$share=ss_expense_share((array)($j['meta']??[]),$lot,$ids);if(isset($used[$id])||!in_array($j['entity']??'',[$lot['costEntity'],$lot['seller']],true)||($j['date']??'')>$date||isset($hidden[$id])||$share<=0)continue;
         // Credit-advice charges and goods costs have their own workings above/below.
-        if(in_array($j['sourceType']??'',['EXPORT_FOREIGN_RECEIPT','EXPORT_REALIZATION_BANK_DEBITS','EXPORT_COGS','TG_INTERCOMPANY_PAYABLE_RECOGNIZED','EXPORT_SALE_RECOGNIZED','TG_INTERCOMPANY_PAKISTAN'],true))continue;
+        if(in_array($j['sourceType']??'',['EXPORT_FOREIGN_RECEIPT','EXPORT_REALIZATION_BANK_DEBITS','EXPORT_COGS','TG_INTERCOMPANY_PAYABLE_RECOGNIZED','EXPORT_SALE_RECOGNIZED','TG_INTERCOMPANY_PAKISTAN','INTERCOMPANY_ADVANCE_APPLIED'],true))continue;
         $cost=0.;foreach((array)($j['lines']??[]) as $l)if(preg_match('/^[567]/',(string)($l['account']??''))&&!in_array(($l['account']??''),['5100','7100'],true))$cost+=(float)($l['debit']??0)-(float)($l['credit']??0);if(abs($cost)<.005)continue;
         try{ss_live_post($s,(string)$id,$j['entity'],$date);}catch(DomainException $e){$holds[]=$e->getMessage();continue;}
         $cur=$j['entity']==='TG'?'AED':'PKR';$fx=$cur==='PKR'?1:($rates[$cur]??null);$native=(string)($j['meta']['nativeCurrency']??'');$usd=$native==='USD'&&isset($j['meta']['nativeAmount'])?(float)$j['meta']['nativeAmount']:null;
-        $rows[]=ss_line((string)($j['narration']??'Linked shipment expense'),$usd===null?null:-$usd*$share,$fx?-$cost*$fx*$share:null,$mt,(string)$id,($cur==='PKR'?'Posted':'Posted AED / saved report FX').($share<1?' / proportional invoice allocation':''));if(!$fx)$holds[]='Post '.$id.' needs AED/PKR conversion.';
+        $rows[]=ss_line((string)($j['narration']??'Linked shipment expense'),$usd===null?null:-$usd*$share,$fx?-$cost*$fx*$share:null,$mt,(string)$id,($cur==='PKR'?'Posted':'Posted AED / saved report FX').($share<1?' / proportional invoice allocation':''))+['section'=>'EXPENSE'];if(!$fx)$holds[]='Post '.$id.' needs AED/PKR conversion.';
     }
     return ['rows'=>$rows,'totalPKR'=>br_sum($rows,'pkr'),'holds'=>$holds];
 }

@@ -14,6 +14,9 @@ function cfp_books(array $state,array $masters):array {
             $code=(string)($line['account']??'');if(!in_array($code,['1210','1220','1230','1240','1250','2110','2120','2130','2140','2190','2210','2500','2510'],true))continue;
             $party=cfp_name($line);$candidate=$state['exportCandidates'][(string)($line['candidateId']??$line['sourceCandidateId']??$meta['candidateId']??'')]??[];
             $bill=$state['commodityBills'][(string)($line['billId']??$meta['billId']??'')]??[];
+            if($code==='2210'&&in_array($meta['originalSourceType']??$j['sourceType']??'',['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL','COMMODITY_BILL_VERIFIED'],true)){
+                $party=alv_exmill_grni_party($state,$j)?:$party;
+            }
             if($party===''&&in_array($meta['originalSourceType']??$j['sourceType']??'',['COMMODITY_BILL_VERIFIED'],true))$party=trim((string)(in_array($code,['2110','2210'],true)?($bill['relationshipName']??$meta['relationshipName']??''):($code==='2120'?($bill['broker']??$meta['broker']??''):'')));
             if($party===''&&$code==='1210')$party=cfp_name($candidate)?:cfp_name((array)($candidate['meta']??[]));
             foreach(['supplierBillId'=>'supplierBills','bagBillId'=>'bagSupplierBills','purchaseId'=>'otherPurchases','billId'=>'commodityBills','receiptId'=>'exportReceipts'] as $field=>$collection)if($party==='')$party=cfp_name((array)($state[$collection][(string)($line[$field]??$meta[$field]??'')]??[]));
@@ -42,7 +45,13 @@ function cfp_rows(array $source,array $state=[],array $masters=[]):array {
         if(!empty($r['exporterDealId'])){$groups[$key]['label']=$party.' — SODA '.($r['sodaRef']??$r['exporterDealId']).' · FINAL / POSTED';$groups[$key]['narration']='Posted settlement, advances, receipts and payments against this SODA; estimates are separate.';}
         $g=&$groups[$key];$g['amount']=$r['amount']===null||$g['amount']===null?null:round($g['amount']+$r['amount'],2);$g['postIds']=array_values(array_unique(array_merge($g['postIds'],(array)$r['postIds'])));$g['sourceAccounts'][]=$code;unset($g);
     }
-    foreach($groups as $r){if(!empty($r['exporterDealId'])){$settled=false;$advanceOnly=true;foreach($r['postIds'] as $id){$type=(string)($state['journals'][$id]['sourceType']??'');$settled=$settled||$type==='FELLOW_EXPORTER_SETTLEMENT';$advanceOnly=$advanceOnly&&$type==='FELLOW_EXPORTER_ADVANCE';}$r['label']=$r['party'].' — SODA '.($r['sodaRef']??$r['exporterDealId']).' · '.($settled?'FINAL / POSTED':($advanceOnly?'ACTUAL ADVANCE RECEIVED':'ACTUAL / POSTED'));}if($r['cashflowSection']==='suppliers'&&$r['amount']>0&&!in_array('2190',$r['sourceAccounts'],true)&&empty($labour[cfp_key($r['party'])])){$r['excluded']=true;$r['reason']='Supplier debit balance requires advance / settlement reconciliation; no expected cash receipt has been assumed.';$source['warnings'][]=$r['party'].' · '.$r['reason'].' · '.implode(', ',$r['postIds']);}
+    foreach($groups as $r){
+        if($r['cashflowSection']==='estimates')foreach($r['postIds'] as $id){
+            if(($state['journals'][$id]['sourceType']??'')==='EX_MILL_PURCHASE_LIABILITY'&&!empty($state['journals'][$id]['meta']['shipmentId'])){
+                $r['estimateStatus']='ESTIMATE';break;
+            }
+        }
+        if(!empty($r['exporterDealId'])){$settled=false;$advanceOnly=true;foreach($r['postIds'] as $id){$type=(string)($state['journals'][$id]['sourceType']??'');$settled=$settled||$type==='FELLOW_EXPORTER_SETTLEMENT';$advanceOnly=$advanceOnly&&$type==='FELLOW_EXPORTER_ADVANCE';}$r['label']=$r['party'].' — SODA '.($r['sodaRef']??$r['exporterDealId']).' · '.($settled?'FINAL / POSTED':($advanceOnly?'ACTUAL ADVANCE RECEIVED':'ACTUAL / POSTED'));}if($r['cashflowSection']==='suppliers'&&$r['amount']>0&&!in_array('2190',$r['sourceAccounts'],true)&&empty($labour[cfp_key($r['party'])])){$r['excluded']=true;$r['reason']='Supplier debit balance requires advance / settlement reconciliation; no expected cash receipt has been assumed.';$source['warnings'][]=$r['party'].' · '.$r['reason'].' · '.implode(', ',$r['postIds']);}
         if($r['amount']!==null&&abs($r['amount'])<.005)continue;$r['originalAmount']=$r['amount'];$r['sourceAccounts']=array_values(array_unique($r['sourceAccounts']));$r['sourceFingerprint']=hash('sha256',json_encode($r,JSON_THROW_ON_ERROR));$out[]=$r;}
     $source['rows']=$out;$source['warnings']=array_values(array_unique($source['warnings']??[]));$source['cashflowBasis']='PARTY_V2';$source['basis']='Party-wise cash position: bank balances plus customer receipts and recoverable advances, less net supplier payables and separately identified estimates. Other ledger controls and inventory are excluded. Source journals are unchanged.';return $source;
 }
