@@ -30,12 +30,12 @@ function obr_loading(array $raw,array $lot,array $contract,array $sites,string $
     if(!se_active($raw)||!empty($raw['partial'])||!empty($raw['_ttPartialActual'])||!empty($raw['_planned'])||
         !empty($raw['looseBulk'])||!empty($raw['_bagsSource']))return null;
     $number=strtoupper(preg_replace('/[^A-Z0-9]/i','',(string)($raw['number']??$raw['container']??$raw['containerNo']??'')));
-    $bags=bti_count($raw['bags']??null);
+    $bags=bti_count($raw['bags']??null)??0;
     $date=se_day($raw['loadingDate']??$raw['loadedDate']??$raw['date']??'')?:$day;
     $location=(string)($raw['location']??$raw['mill']??'');
     if($location===''&&count($sites)===1&&count((array)($lot['loadingPlan']['allocations']??[]))===1)$location=(string)reset($sites);
     $mill=se_key($location);
-    if(!preg_match('/^[A-Z]{4}\d{7}$/D',$number)||!$bags||$date===''||$mill===''||
+    if(!preg_match('/^[A-Z]{4}\d{7}$/D',$number)||(!$bags&&empty($raw['confirmedBL']))||$date===''||$mill===''||
         preg_match('/^(?:tti(?:rice)?mills?|transtrade(?:international)?ricemills?)/',$mill))return null;
     if(!isset($sites[$mill])&&empty($raw['outsideDealId'])&&empty($raw['nativeOutside'])&&
         !str_starts_with((string)($raw['contributionId']??''),'EX|'))return null;
@@ -123,7 +123,9 @@ function obr_receipts(array $values):array {
             $rows[]=$raw;
         }
         $bl=$lot['bl']??[];$blDate=se_day($bl['savedAt']??$bl['date']??$lot['commercial']['date']??'');
-        if(!empty($bl['draftSaved'])||!empty($bl['finalized']))array_push($rows,...(array)($bl['containers']??$bl['rows']??[]));
+        if(!empty($bl['draftSaved'])||!empty($bl['finalized'])){
+            foreach((array)($bl['containers']??$bl['rows']??[]) as $row)if(is_array($row))$rows[]=$row+['confirmedBL'=>true];
+        }
         foreach($rows as $raw)if(is_array($raw)){
             $loading=obr_loading($raw,$lot,$contract,$sites,$entity,$blDate);
             if(!$loading)continue;
@@ -136,6 +138,8 @@ function obr_receipts(array $values):array {
                 continue;
             }
             $key=array_key_first($candidates);
+            if($loading['bags']>0)unset($grouped[$id][$key.'|0']);
+            elseif(array_filter($grouped[$id]??[],static fn($r)=>$r['key']===$key&&$r['bags']>0))continue;
             $grouped[$id][$key.'|'.$loading['bags']]??=['key'=>$key]+$loading;
         }
     }

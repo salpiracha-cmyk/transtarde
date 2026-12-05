@@ -21,6 +21,31 @@ function ss_expense_share(array $meta,array $lot,array $ids):float {
     return ss_link($meta,$lot,$ids)?1.:0.;
 }
 function ss_live_post(array $s,string $id,string $entity,string $date):array {$j=sp_posted_journal($s,$id,$entity,alv_hidden($s),sp_active_reversals($s,alv_hidden($s)));if(($j['date']??'')===''||$j['date']>$date)throw new DomainException('Post '.$id.' is outside the report date.');return $j;}
+/** A later posted advance application can change the live allocation without changing the original bank voucher. */
+function ss_advice_allocations_verified(array $books,array $receipt,array $journal,string $date):bool {
+    $original=$journal['meta']['allocations']??null;
+    if($original===null||$original===$receipt['allocations'])return true;
+    require_once __DIR__.'/accounts_linked_edit_core.php';
+    if(ale_receipt_allocations($books,$receipt)!=$original)return false;
+    $found=false;
+    foreach($receipt['allocations'] as $allocation){
+        $id=(string)($allocation['intercompanyAdvanceApplicationId']??'');
+        if($id==='')continue;
+        $app=$books['intercompanyAdvanceApplications'][$id]??[];
+        if(($app['status']??'')!=='Posted'||($app['receiptId']??'')!==$receipt['id']||
+           ($app['entity']??'')!==$receipt['entity']||($app['candidateId']??'')!==($allocation['targetId']??'')||
+           ($app['transactionCurrency']??'')!==$receipt['transactionCurrency']||
+           !se_day($app['date']??'')||$app['date']>$date||
+           abs((float)($app['amountNative']??0)-(float)($allocation['foreignAmount']??0))>.005)return false;
+        foreach(['pakJournalId'=>$receipt['entity'],'tgJournalId'=>'TG'] as $key=>$entity){
+            try{$post=ss_live_post($books,(string)($app[$key]??''),$entity,$date);}
+            catch(DomainException){return false;}
+            if(($post['sourceType']??'')!=='INTERCOMPANY_ADVANCE_APPLIED'||($post['meta']['receiptId']??'')!==$receipt['id'])return false;
+        }
+        $found=true;
+    }
+    return $found;
+}
 /** Only original, allocated credit-advice slices determine realised FX and deductions. */
 function ss_realization(array $s,array $root,array $lot,array $ship,array $candidates,string $date,array $rates):array {
     $mt=(float)$lot['quantityMT'];$price=$lot['contractPrice'];$cur=(string)$lot['currency'];$tg=$lot['seller']==='TG';$holds=[];$notes=[];$slices=[];$matched=0.;$basePKR=0.;$marginPKR=0.;$charges=0.;$extraCharges=0.;$correspondent=0.;
@@ -31,7 +56,7 @@ function ss_realization(array $s,array $root,array $lot,array $ship,array $candi
     $links=tt_receipt_invoice_links($s,$root,tt_fi_advice_matches($root,$s));$ids=array_keys($candidates);$expectedRef=$tg?($ship['tgdocs']['customsInvoiceNo']??$ship['customs']['invoiceNo']??''):($lot['invoice']??'');
     foreach((array)($s['exportReceipts']??[]) as $r){
         if(($r['entity']??'')!==$lot['costEntity']||($r['status']??'')!=='Accounts Approved / Posted'||($r['date']??'')>$date)continue;
-        $allocated=0.;$realized=0.;$explicit=false;foreach((array)($r['allocations']??[]) as $a){$id=(string)($a['targetId']??'');$match=in_array($id,$ids,true)||$id==='PACK|'.$lot['id']||(($a['contractRef']??'')===$lot['contract']&&$expectedRef!==''&&($a['invoiceRef']??'')===$expectedRef);if($match){$allocated+=(float)($a['foreignAmount']??0);$realized+=(float)($a['realizedPkr']??((float)($a['foreignAmount']??0)*(float)($r['realizationRate']??0)));$explicit=true;}}
+        $allocated=0.;$realized=0.;$explicit=false;foreach((array)($r['allocations']??[]) as $a){if(!empty($a['applicationDate'])&&$a['applicationDate']>$date)continue;$id=(string)($a['targetId']??'');$match=in_array($id,$ids,true)||$id==='PACK|'.$lot['id']||(($a['contractRef']??'')===$lot['contract']&&$expectedRef!==''&&($a['invoiceRef']??'')===$expectedRef);if($match){$allocated+=(float)($a['foreignAmount']??0);$realized+=(float)($a['realizedPkr']??((float)($a['foreignAmount']??0)*(float)($r['realizationRate']??0)));$explicit=true;}}
         if(!$explicit)foreach($links[$r['id']]??[] as $a)if(($a['lotId']??'')===$lot['id'])$allocated+=(float)$a['amount'];
         if($allocated<=0)continue;
         try{$j=ss_live_post($s,(string)($r['journalId']??''),$lot['costEntity'],$date);if(($j['meta']['receiptId']??'')!==$r['id'])throw new DomainException('Credit advice does not own its posting.');}catch(DomainException $e){$holds[]=$e->getMessage();continue;}
@@ -40,7 +65,7 @@ function ss_realization(array $s,array $root,array $lot,array $ship,array $candi
         $portion=$allocated/$total;$base=$pkPrice>0?$allocated/$pkPrice:0.;$matched+=$base;
         $totalRealized=0.;foreach($r['allocations'] as $a)$totalRealized+=(float)($a['realizedPkr']??((float)$a['foreignAmount']*$fx));
         if(isset($r['grossPkrEquivalent'])&&abs($totalRealized-(float)$r['grossPkrEquivalent']-(float)($r['correspondentPkrAmount']??0))>.02)$holds[]='Credit advice '.$r['id'].' does not reconcile to its saved gross realization.';
-        if(isset($j['meta']['allocations'])&&$j['meta']['allocations']!==$r['allocations'])$holds[]='Credit advice '.$r['id'].' allocations differ from its original posting.';
+        if(!ss_advice_allocations_verified($s,$r,$j,$date))$holds[]='Credit advice '.$r['id'].' allocations differ from its original posting.';
         $baseValue=$explicit?$realized:$totalRealized*$portion;$effectiveFX=$baseValue/$allocated;$delta=$price!==null&&$pkPrice>0?($price-$pkPrice)*$base*$effectiveFX:0.;$deduct=0.;
         foreach((array)($r['deductions']??[]) as $d){if(($d['mode']??'')==='SEPARATE_DEBIT'){try{$separate=ss_live_post($s,(string)($r['separateChargeJournalId']??''),$lot['costEntity'],$date);if(($separate['meta']['receiptId']??'')!==$r['id'])throw new DomainException('Separate bank charges do not belong to this advice.');}catch(DomainException $e){$holds[]=$e->getMessage();continue;}}$deduct+=(float)($d['amount']??0)*$portion;}
         $corr=(float)($r['correspondentPkrAmount']??0)*$portion;$rate=$baseValue>0?($deduct+$corr)/$baseValue:0.;$deltaCharge=$tg?$delta*$rate:0.;
