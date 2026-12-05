@@ -76,7 +76,7 @@ try {
                         $review=gm_cashflow_review($fresh['financials']['rows'],(array)($body['data']['cashflowReview']??[]),!empty($body['complete']));
                         $fresh['financials']['rows']=$review['rows'];$cashReview=$review['review'];
                     }
-                    if($cashOnly&&!empty($body['complete'])&&empty($body['reviewConfirmed']))throw new DomainException('Review the party source warnings and confirm the cash-flow balances before completing.');
+                    if($cashOnly&&!empty($body['complete'])&&(empty($body['reviewConfirmed'])||!empty($fresh['financials']['pendingTgRemittances']['rows'])))throw new DomainException('Review the party source warnings and confirm the cash-flow balances before completing.');
                     if(!$cashOnly&&!empty($body['complete'])&&(!$calculation['complete']||empty($body['reviewConfirmed'])))throw new DomainException('Review every source hold and unmapped commitment, and confirm the product specifications, before completing the Daily section.');
                     if(!empty($body['complete'])){if(!isset($record['sections']['header']))throw new DomainException('Save the Daily date and exchange-rate header first.');gm_total(array_merge($fresh['financials']['rows'],(array)($record['sections']['adjustments']['rows']??[])),(array)($record['sections']['header']['data']['rates']??[]));}
                     $data=['config'=>$config,'source'=>$fresh,'cashOnly'=>$cashOnly,'cashflowReview'=>$cashReview];
