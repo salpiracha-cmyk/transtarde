@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 require_once __DIR__.'/fi_credit_advice_link.php';
 require_once __DIR__.'/contract_save_patch.php';
 require_once __DIR__.'/operations_policy.php';
@@ -772,6 +773,7 @@ function operations_file_fallback(array $user): never {
     tt_ensure_data_dir();
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         if (!is_file($path)) operations_respond(['ok'=>true,'revision'=>0,'serverNow'=>gmdate('c')]+os_project($user,[]));
+        tt_require_report_capacity();
         $handle = fopen($path, 'r');
         if ($handle === false || !flock($handle, LOCK_SH)) throw new RuntimeException('Shared operational storage is unavailable.');
         try { $raw = stream_get_contents($handle); }
@@ -888,6 +890,7 @@ try {
         $versions=$db->query('SELECT storage_key,version,updated_at FROM tt_operation_records ORDER BY storage_key')->fetchAll();
         $tag=operations_read_tag($user,[$versions,($_GET['asset_refs']??'')==='1']);
         if(operations_not_modified($tag)){$db->commit();http_response_code(304);exit;}
+        tt_require_report_capacity();
         $rows = $db->query('SELECT storage_key, payload, version, updated_at, updated_by, updated_by_user, updated_by_module FROM tt_operation_records')->fetchAll();
         $db->commit();
         $values = $meta = [];

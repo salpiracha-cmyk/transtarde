@@ -12,6 +12,8 @@ with tempfile.TemporaryDirectory(prefix="tt-backup-cli-") as temp:
     for source in SOURCE.glob("*.php"):
         shutil.copy2(source, app / source.name)
     shutil.copy2(SOURCE / "scripts/office_backup_worker.php", app / "scripts/office_backup_worker.php")
+    (app / "api").mkdir()
+    shutil.copy2(SOURCE / "api/report_workload.php", app / "api/report_workload.php")
     command = ["php", str(app / "scripts/office_backup_worker.php")]
     missing = subprocess.run(command + ["--run"], capture_output=True, text=True)
     assert missing.returncode == 1 and "Set the managed recovery password" in missing.stderr, missing.stderr

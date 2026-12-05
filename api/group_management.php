@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/group_management_core.php';
 require_once __DIR__.'/directors_cost_defaults_core.php';
@@ -24,7 +25,10 @@ try {
     if($write){if(!tt_verify_csrf((string)($body['csrf']??'')))gm_out(['ok'=>false,'error'=>'Session expired. Refresh and try again.'],419);if(!gm_permission($user,$kind,'Create',$origin)&&!gm_permission($user,$kind,'Edit',$origin))gm_out(['ok'=>false,'error'=>'Report Create or Edit permission is required.'],403);}
     $date=gm_date($body['date']??$_GET['date']??(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));
     $id=$kind.'|'.$date;$section=gm_text($body['section']??'',40);$action=gm_text($body['action']??'',40);
-    if(!$write)tt_release_read_session();
+    if(!$write){
+        tt_release_read_session();
+        if(!isset($_GET['postId']))tt_require_report_capacity();
+    }
     // Assessments have their own store. Saving report adjustments never rewrites company journals.
     $file=TT_DATA_DIR.'/accounts.json';if(!is_file($file))throw new RuntimeException('Accounts source has not been initialized.');
     $booksHandle=fopen($file,'rb');if(!$booksHandle||!flock($booksHandle,LOCK_SH))throw new RuntimeException('Accounts source unavailable.');

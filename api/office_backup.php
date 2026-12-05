@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__) . '/auth_store.php';
 require dirname(__DIR__) . '/backup_lib.php';
 require dirname(__DIR__) . '/office_backup_auth.php';
@@ -55,7 +56,7 @@ if($action==='prepare'&&isset($body['softwareRevision'])&&$body['softwareRevisio
 if($action==='info'){
     office_backup_json(['ok'=>true,'softwareRevision'=>$revision,'backgroundWorker'=>$workerMode]);exit;
 }
-$jobLock=null;$workLock=null;
+$jobLock=null;$workLock=null;$capacity=null;
 try {
     if($action==='prepare'&&$workerMode){
         $control=tt_office_worker_control();
@@ -99,6 +100,7 @@ try {
             office_backup_json(tt_office_job_public($m));
         }else{
             $workLock=tt_backup_work_lock();if(!$workLock){header('Retry-After: 5');office_backup_error(409,'Another archive is being prepared. Retry shortly.');}
+            $capacity=tt_report_workload_lock();if(!$capacity){header('Retry-After: 5');office_backup_error(503,'A report is running. Retry backup preparation shortly.');}
             $m=['id'=>bin2hex(random_bytes(16)),'client'=>$client,'state'=>'preparing','stage'=>'building','createdAt'=>time()];tt_office_job_write($m);
             // Reply before any large archive work. The observed production SAPI
             // is LiteSpeed and provides litespeed_finish_request().
@@ -116,7 +118,7 @@ try {
                 if($jobLock){
                     $m=tt_office_job_read();if(!tt_office_job_matches($m,$id,$client))office_backup_error(409,'Backup job changed.');
                     $workLock=tt_backup_work_lock();
-                    if($workLock&&($m['state']??'')==='preparing'){
+                    if($workLock&&($m['state']??'')==='preparing'&&($capacity=tt_report_workload_lock())){
                         if(($m['stage']??'')==='verifying')$m=tt_office_job_verify_step($m,$password);
                         elseif(!empty($m['batchBuild'])&&($m['stage']??'')==='building')$m=tt_office_job_build_step($m,$password);
                         else{$m['state']=$m['stage']='failed';$m['errorCode']='WORKER_STOPPED';tt_office_job_write($m);}
@@ -140,4 +142,4 @@ try {
         }
     }
 }catch(Throwable $error){error_log('Transtrade office transfer failed: '.get_class($error));if(!headers_sent())office_backup_error(500,'Office backup preparation or transfer failed. Existing completed backups were preserved.');}
-finally{if(is_resource($workLock)){flock($workLock,LOCK_UN);fclose($workLock);}if(is_resource($jobLock)){flock($jobLock,LOCK_UN);fclose($jobLock);}}
+finally{if(is_resource($capacity))fclose($capacity);if(is_resource($workLock)){flock($workLock,LOCK_UN);fclose($workLock);}if(is_resource($jobLock)){flock($jobLock,LOCK_UN);fclose($jobLock);}}

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__) . '/auth_store.php';
 require_once __DIR__ . '/accounts_source_store.php';
 require_once __DIR__.'/local_sales_scope.php';
@@ -22,15 +23,38 @@ function lsp_banks(array $store):array{$masters=tt_list_masters();$o=[];foreach(
 function lsp_line_soda(array $j,array $l):string{$m=is_array($j['meta']??null)?$j['meta']:[];return trim((string)($l['soda']??$m['soda']??$m['targetSoda']??$m['advanceSoda']??''));}
 function lsp_ar(array $store,string $entity,string $soda):float{$n=0;foreach((array)($store['journals']??[]) as $j){if(!is_array($j)||($j['status']??'')!=='Posted'||($j['entity']??'')!==$entity)continue;foreach((array)($j['lines']??[]) as $l)if(is_array($l)&&(string)($l['account']??'')==='1220'&&lsp_line_soda($j,$l)===$soda)$n+=(float)($l['debit']??0)-(float)($l['credit']??0);}return round(max(0,$n),2);}
 function lsp_advance(array $store,string $entity,string $soda):float{$n=0;foreach((array)($store['journals']??[]) as $j){if(!is_array($j)||($j['status']??'')!=='Posted'||($j['entity']??'')!==$entity)continue;foreach((array)($j['lines']??[]) as $l)if(is_array($l)&&(string)($l['account']??'')==='2510'&&lsp_line_soda($j,$l)===$soda)$n+=(float)($l['credit']??0)-(float)($l['debit']??0);}return round(max(0,$n),2);}
+/** Aggregate posted balances once for the entire payment report. */
+function lsp_pending_balances(array $store): array {
+    $balances=[];
+    foreach ((array)($store['journals']??[]) as $journal) {
+        if (!is_array($journal)||($journal['status']??'')!=='Posted') continue;
+        $company=$journal['entity']??null;
+        if (!is_string($company)) continue;
+        foreach ((array)($journal['lines']??[]) as $line) {
+            if (!is_array($line)) continue;
+            $account=(string)($line['account']??'');
+            if (!in_array($account,['1220','2510'],true)) continue;
+            $soda=lsp_line_soda($journal,$line);
+            $net=(float)($line['debit']??0)-(float)($line['credit']??0);
+            $balances[$company][$soda][$account]=($balances[$company][$soda][$account]??0)+($account==='1220'?$net:-$net);
+        }
+    }
+    return $balances;
+}
 function lsp_payload(array $s,?string $entity=null):array{
  $user=tt_require_login();$financial=tt_user_can_module_action($user,'Accounts','customer','View');
  if(!$financial&&!tt_user_can_module_action($user,'Mill','local','View'))lsp_out(['ok'=>false,'error'=>'Local Sales View permission required.'],403);
  $values=lsc_values();$s['localSalesCandidates']=lsc_candidates($values,$s);$s['localSalesPaymentCandidates']=lsc_payment_candidates($values,$s);$original=$s;
  foreach(['localSalesPaymentCandidates','localSalesCandidates'] as $key)$s[$key]=array_filter((array)($s[$key]??[]),static fn($row)=>is_array($row)&&lss_allowed($user,$row,$original,$values));
- if($entity!==null){foreach(['localSalesPaymentCandidates','localSalesCandidates','bankAccounts'] as $key)$s[$key]=array_filter((array)($s[$key]??[]),static fn($row)=>is_array($row)&&($row['entity']??'')===$entity);}$pending=[];foreach((array)($s['localSalesPaymentCandidates']??[]) as $x)if(is_array($x)&&empty($x['journalId'])&&!in_array((string)($x['status']??''),['Returned to Mill','Cancelled'],true)){$x['openReceivable']=lsp_ar($s,(string)$x['entity'],(string)$x['soda']);$x['advanceOnSoda']=lsp_advance($s,(string)$x['entity'],(string)$x['soda']);$pending[]=$x;}usort($pending,static fn($a,$b)=>strcmp((string)($b['paymentDate']??''),(string)($a['paymentDate']??''))?:strcmp((string)($b['createdAt']??''),(string)($a['createdAt']??'')));$banks=array_values(array_filter(lsp_banks($s),static fn($bank)=>$entity===null||($bank['entity']??'')===$entity));$statuses=[];foreach((array)($s['localSalesPaymentCandidates']??[]) as $x)if(is_array($x))$statuses[]=['sourceKey'=>(string)($x['sourceKey']??''),'soda'=>(string)($x['soda']??''),'status'=>(string)($x['status']??''),'journalId'=>(string)($x['journalId']??''),'note'=>(string)($x['reviewNote']??'')];$saleStatuses=[];foreach((array)($s['localSalesCandidates']??[]) as $x)if(is_array($x))$saleStatuses[]=['sourceKey'=>(string)($x['sourceKey']??''),'soda'=>(string)($x['soda']??''),'gatePass'=>(string)($x['gatePass']??''),'status'=>(string)($x['status']??''),'journalId'=>(string)($x['journalId']??'')];if(!$financial){$pending=[];$banks=[];}else $banks=array_values(array_filter($banks,static fn($bank)=>tt_user_business_entity($user,(string)$bank['entity'])));return ['ok'=>true,'pending'=>$pending,'banks'=>$banks,'paymentStatuses'=>$statuses,'saleStatuses'=>$saleStatuses,'serverNow'=>gmdate('c')];}
+ if($entity!==null){foreach(['localSalesPaymentCandidates','localSalesCandidates','bankAccounts'] as $key)$s[$key]=array_filter((array)($s[$key]??[]),static fn($row)=>is_array($row)&&($row['entity']??'')===$entity);}$pending=[];$balances=$financial?lsp_pending_balances($s):[];foreach((array)($s['localSalesPaymentCandidates']??[]) as $x)if(is_array($x)&&empty($x['journalId'])&&!in_array((string)($x['status']??''),['Returned to Mill','Cancelled'],true)){$balance=$balances[(string)$x['entity']][(string)$x['soda']]??[];$x['openReceivable']=round(max(0,$balance['1220']??0),2);$x['advanceOnSoda']=round(max(0,$balance['2510']??0),2);$pending[]=$x;}usort($pending,static fn($a,$b)=>strcmp((string)($b['paymentDate']??''),(string)($a['paymentDate']??''))?:strcmp((string)($b['createdAt']??''),(string)($a['createdAt']??'')));$banks=array_values(array_filter(lsp_banks($s),static fn($bank)=>$entity===null||($bank['entity']??'')===$entity));$statuses=[];foreach((array)($s['localSalesPaymentCandidates']??[]) as $x)if(is_array($x))$statuses[]=['sourceKey'=>(string)($x['sourceKey']??''),'soda'=>(string)($x['soda']??''),'status'=>(string)($x['status']??''),'journalId'=>(string)($x['journalId']??''),'note'=>(string)($x['reviewNote']??'')];$saleStatuses=[];foreach((array)($s['localSalesCandidates']??[]) as $x)if(is_array($x))$saleStatuses[]=['sourceKey'=>(string)($x['sourceKey']??''),'soda'=>(string)($x['soda']??''),'gatePass'=>(string)($x['gatePass']??''),'status'=>(string)($x['status']??''),'journalId'=>(string)($x['journalId']??'')];if(!$financial){$pending=[];$banks=[];}else $banks=array_values(array_filter($banks,static fn($bank)=>tt_user_business_entity($user,(string)$bank['entity'])));return ['ok'=>true,'pending'=>$pending,'banks'=>$banks,'paymentStatuses'=>$statuses,'saleStatuses'=>$saleStatuses,'serverNow'=>gmdate('c')];}
 try{
  $u=tt_require_login();$canAccounts=tt_user_can_open_module($u,'Accounts');$canMill=tt_user_can_open_module($u,'Mill');if(!$canAccounts&&!$canMill)lsp_out(['ok'=>false,'error'=>'You do not have access to Local Sales payments.'],403);
- if($_SERVER['REQUEST_METHOD']==='GET')lsp_out(lsp_payload(lsp_read(),isset($_GET['entity'])?lsp_entity((string)$_GET['entity']):null));
+ if($_SERVER['REQUEST_METHOD']==='GET'){
+  if(!tt_user_can_module_action($u,'Accounts','customer','View')&&!tt_user_can_module_action($u,'Mill','local','View'))lsp_out(['ok'=>false,'error'=>'Local Sales View permission required.'],403);
+  $entity=isset($_GET['entity'])?lsp_entity((string)$_GET['entity']):null;
+  tt_require_report_capacity();
+  lsp_out(lsp_payload(lsp_read(),$entity));
+ }
  if($_SERVER['REQUEST_METHOD']!=='POST')lsp_out(['ok'=>false,'error'=>'Method not allowed.'],405);
  $b=json_decode((function_exists('tt_accounts_input')?tt_accounts_input():file_get_contents('php://input'))?:'{}',true);if(!is_array($b)||!tt_verify_csrf((string)($b['csrf']??'')))lsp_out(['ok'=>false,'error'=>'Your session expired. Refresh and try again.'],419);$action=(string)($b['action']??'');
  if($action==='queue_payment'){

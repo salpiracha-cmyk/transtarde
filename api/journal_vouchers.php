@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/opening_balance_core.php';
 require_once __DIR__.'/accounts_subaccounts_core.php';
@@ -71,7 +72,7 @@ if($_SERVER['REQUEST_METHOD']==='GET'&&isset($_GET['notices'])){
  if(empty($_GET['pending'])&&$after!==null&&hash_equals($version,(string)($_GET['version']??'')))jvw_out(['ok'=>true,'cursor'=>$after,'notices'=>[],'version'=>$version]);
  jvw_out((!empty($_GET['pending'])?jvd_pending_feed(jvw_read(),$u):jvd_feed(jvw_read(),$u,$after))+['version'=>$version]);
 }
-if($_SERVER['REQUEST_METHOD']==='GET'){$s=jvw_read();jvw_out($openingOnly?['ok'=>true,'entity'=>$e,'jvs'=>[],'accounts'=>[],'canWrite'=>false,'canApprove'=>false,'openingOnly'=>true,'opening'=>job_payload($s,$e,$u)]:jvw_payload($s,$e,$u));}
+if($_SERVER['REQUEST_METHOD']==='GET'){tt_require_report_capacity();$s=jvw_read();jvw_out($openingOnly?['ok'=>true,'entity'=>$e,'jvs'=>[],'accounts'=>[],'canWrite'=>false,'canApprove'=>false,'openingOnly'=>true,'opening'=>job_payload($s,$e,$u)]:jvw_payload($s,$e,$u));}
 if($_SERVER['REQUEST_METHOD']!=='POST')jvw_out(['ok'=>false,'error'=>'Method not allowed.'],405);
 $b=json_decode((function_exists('tt_accounts_input')?tt_accounts_input():file_get_contents('php://input'))?:'{}',true);if(!is_array($b)||!tt_verify_csrf((string)($b['csrf']??'')))jvw_out(['ok'=>false,'error'=>'Your session expired. Refresh and try again.'],419);$action=(string)($b['action']??'');$e=jvw_entity((string)($b['entity']??$e));
 $openingAction=in_array($action,['post_opening_balance','reverse_opening_balance','set_opening_balance_enabled'],true);

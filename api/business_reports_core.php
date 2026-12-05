@@ -5,6 +5,7 @@ require_once __DIR__.'/customer_receivables_core.php';
 require_once __DIR__.'/directors_cost_defaults_core.php';
 require_once __DIR__.'/fi_credit_advice_link.php';
 require_once __DIR__.'/arp_fellow_sales_core.php';
+require_once __DIR__.'/shipment_estimates_core.php';
 
 /** Strict shared snapshot: financial/operational reads never create sources. */
 function br_operations():array {
@@ -39,12 +40,17 @@ function br_arp(array $books,array $ops,array $root,string $date,array $rates):a
     foreach($sales as &$sale)if(!$sale['loadedKnown'])$sale['loadedMT']=null;unset($sale);$exports=array_values(array_filter($sales,static fn($r)=>!isset($r['exporterDealId'])));$additional=array_values(array_filter($sales,static fn($r)=>isset($r['exporterDealId'])));
     $closedSales=[];foreach($sales as $sale)if(!isset($sale['exporterDealId']))$closedSales[$sale['ref']]=$sale['closed'];
     $loading=[];$lotMap=array_column($root['shipments'],null,'id');$contracts=array_column($root['contracts'],null,'ref');
+    $outsideContainers=[];
+    foreach(gd_rows($ops['values'],'tt35exload') as $container){
+        $id=$container['instructionId']??'';
+        if(is_string($id)&&se_active($container))$outsideContainers[$id][]=$container;
+    }
     foreach(['tt30ship','tt40exinstructions'] as $key)foreach(gd_rows($ops['values'],$key) as $r){
         if(!se_active($r))continue;$sid=(string)($r['_ttShipmentId']??$r['shipmentId']??'');$lot=$lotMap[$sid]??[];$contract=$contracts[$lot['contractRef']??$r['contractRef']??'']??[];
         $contractRef=(string)($lot['contractRef']??$r['contractRef']??'');$saleClosed=$closedSales[$contractRef]??false;if($saleClosed||!empty($lot['completed']))continue;
         $on=se_day($r['date']??$r['createdAt']??$lot['loadingPlan']['date']??'');if($on!==''&&$on>$date)continue;
         $completed=$key==='tt30ship'?($r['status']??'')==='Completed':!empty($r['loadingComplete']);$completion=se_day($r['completedAt']??'');if($completed&&($completion===''||$completion<=$date))continue;
-        $containers=$key==='tt30ship'?(array)($r['containers']??[]):array_values(array_filter(gd_rows($ops['values'],'tt35exload'),static fn($x)=>($x['instructionId']??'')===($r['id']??'')&&se_active($x)));
+        $containers=$key==='tt30ship'?(array)($r['containers']??[]):(is_string($r['id']??'')?($outsideContainers[$r['id']??'']??[]):[]);
         $kg=0.;$count=0;$unknown=false;foreach($containers as $c){$day=se_day($c['date']??$c['loadingAt']??$c['gateTime']??'');if($day===''){$unknown=true;continue;}if($day>$date)continue;$weight=(float)($key==='tt30ship'?($c['weight']??0):($c['kg']??0));if($weight>0){$kg+=$weight;$count++;}}
         $loading[]=['id'=>$key.'|'.($r['id']??''),'shipmentId'=>$sid,'entity'=>$lot['seller']??$contract['seller']??$r['entity']??'','contractRef'=>$lot['contractRef']??$r['contractRef']??'','lot'=>$lot['lotId']??'','location'=>$r['millName']??$r['locationName']??$r['mill']??'','plannedContainers'=>$r['totalContainers']??null,'loadedContainers'=>$unknown?null:$count,'loadedMT'=>$unknown?null:round($kg/1000,6),'status'=>$on===''||$unknown?'Date requires review':'Loading in progress'];
     }

@@ -28,11 +28,21 @@ function job_key(string $s): string {
     $s = function_exists('mb_strtoupper') ? mb_strtoupper($s, 'UTF-8') : strtoupper($s);
     return preg_replace('/[^\p{L}\p{N}]+/u', '', $s) ?? '';
 }
-function job_party_name(array $line, array $meta = []): string {
+function job_party_master_names(array $masters): array {
+    $names=[];
+    foreach (['business_parties','export_customers'] as $type) {
+        foreach ((array)($masters[$type]??[]) as $record) {
+            $id=(string)($record['id']??'');
+            if ($id!==''&&!array_key_exists($id,$names)) $names[$id]=$record['values'][0]??null;
+        }
+    }
+    return $names;
+}
+function job_party_name(array $line, array $meta = [], ?array $masterNames = null): string {
     foreach ([$line, $meta] as $row) foreach (['subledger','counterparty','party','supplier','broker','customer','vendor'] as $key) {
         $name=trim((string)($row[$key]??'')); if($name!=='') {
-            foreach(['business_parties','export_customers'] as $type)foreach((array)(tt_list_masters()[$type]??[]) as $r)if((string)($r['id']??'')===$name)return trim((string)($r['values'][0]??$name));
-            return $name;
+            $masterNames??=job_party_master_names(tt_list_masters());
+            return trim((string)($masterNames[$name]??$name));
         }
     }
     return '';
@@ -50,12 +60,14 @@ function job_banks(string $e): array {
     return $out;
 }
 function job_parties(array $s, string $e): array {
+    $masters=tt_list_masters();
+    $byId=job_party_master_names($masters);
     $names = [];
-    foreach (['business_parties', 'export_customers'] as $type) foreach ((array)(tt_list_masters()[$type] ?? []) as $r) {
+    foreach (['business_parties', 'export_customers'] as $type) foreach ((array)($masters[$type] ?? []) as $r) {
         $name = trim((string)($r['values'][0] ?? '')); if ($name !== '') $names[job_key($name)] = $name;
     }
     foreach ((array)($s['journals'] ?? []) as $j) if (($j['entity'] ?? '') === $e && ($j['status'] ?? '') === 'Posted') foreach ((array)($j['lines'] ?? []) as $l) {
-        $name = job_party_name($l); if ($name !== '') $names[job_key($name)] ??= $name;
+        $name = job_party_name($l, [], $byId); if ($name !== '') $names[job_key($name)] ??= $name;
     }
     natcasesort($names); return array_values($names);
 }
@@ -76,6 +88,8 @@ function job_targets(string $e): array {
 /** The opening boundary excludes ordinary business transactions on 1 July itself. */
 function job_balances(array $s, string $e): array {
     if($e==='TG')require_once __DIR__.'/tg_native_currency.php';
+    $byId=job_party_master_names(tt_list_masters());
+    $catalog=jvw_catalog();
     $out = [];
     foreach ((array)($s['journals'] ?? []) as $j) {
         if (($j['entity'] ?? '') !== $e || ($j['status'] ?? '') !== 'Posted' || (string)($j['date'] ?? '') > JOB_DATE) continue;
@@ -85,7 +99,7 @@ function job_balances(array $s, string $e): array {
         if(!$opening)continue;
         foreach ((array)($j['lines'] ?? []) as $l) {
             $code = (string)($l['account'] ?? ''); if ($code === JOB_CLEARING) continue;
-            $party = in_array($code,['1110','1120'],true)||empty(jvw_catalog()[$code]['subledger'])?'':job_party_name($l,(array)($j['meta']??[]));
+            $party = in_array($code,['1110','1120'],true)||empty($catalog[$code]['subledger'])?'':job_party_name($l,(array)($j['meta']??[]),$byId);
             $bank = (string)($l['bankAccountId'] ?? $j['meta']['bankAccountId'] ?? '');
             $native=$e==='TG'?tgn_line($j,$l):['currency'=>'PKR','debit'=>$l['debit']??0,'credit'=>$l['credit']??0,'unavailable'=>false];
             $key = $code.'|'.job_key($party).'|'.$bank.($e==='TG'?'|'.$native['currency']:'');
