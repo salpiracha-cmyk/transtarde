@@ -287,12 +287,22 @@ class PreparedBackupResponse:
             print('Local backup verified; server transfer cleanup acknowledgement failed.', flush=True)
 
 
+class BackupRevisionChanged(RuntimeError):
+    """Restart the paired backup when its release changes."""
+
+
 class BackupPreparationError(RuntimeError):
     """A server build failed; repeating the entire archive is not a network retry."""
 
 
 def open_backup_response(config):
-    result = backup_job_json(config, 'prepare')
+    revision = config.get('expectedSoftwareRevision')
+    try:
+        result = backup_job_json(config, 'prepare', {'softwareRevision': revision}) if revision else backup_job_json(config, 'prepare')
+    except error.HTTPError as exc:
+        if exc.code == 412:
+            raise BackupRevisionChanged('The hosted software revision changed before preparation.') from exc
+        raise
     deadline = time.monotonic() + 1200
     hard_deadline = time.monotonic() + 7200
     progress = None
@@ -312,6 +322,8 @@ def open_backup_response(config):
     if result.get('state') != 'ready':
         detail = str(result.get('error') or 'Server could not prepare a verified recovery archive.')
         raise BackupPreparationError(detail[:500] + ' No automatic rebuild was started.')
+    if revision and result.get('softwareRevision', revision) != revision:
+        raise BackupRevisionChanged('The prepared archive belongs to a different software revision.')
     return PreparedBackupResponse(config, result)
 
 
@@ -350,7 +362,7 @@ def pull(config, destination, scheduled_for=None, refresh_tiers=False, manual_ti
             if digest.hexdigest() != expected: raise ValueError(f'Backup transfer checksum mismatch after receiving all {received:,} bytes. Existing verified backups were preserved.')
         manifest = validate_zip(temp)
         if config.get('expectedSoftwareRevision') and manifest.get('softwareRevision') != config['expectedSoftwareRevision']:
-            raise ValueError('Software changed during backup. Previous backups were preserved; retry for a matching version.')
+            raise BackupRevisionChanged('The archive revision did not match the expected software revision.')
         stamp = datetime.now(timezone(timedelta(hours=5)))
         if config.get('scope') in ('data','software'):
             from scripts.backup_plan import commit_received
@@ -700,6 +712,18 @@ def main():
 
 
 def run(args):
+    for attempt in range(3):
+        try:
+            return run_backup(args)
+        except BackupRevisionChanged as exc:
+            if attempt == 2:
+                print('Office backup failed:', str(exc), 'Previous backups were preserved.', file=sys.stderr, flush=True)
+                return 1
+            print('Software changed during backup. Checking the current revision before retrying.', flush=True)
+            time.sleep(5)
+
+
+def run_backup(args, paired_release=None):
     try:
         if args.init: initialize(args.config); return 0
         if args.connect_setup: connect_setup(args.config, args.connect_setup); return 0
@@ -732,6 +756,8 @@ def run(args):
             release = backup_job_json(config, 'info').get('softwareRevision')
             if not isinstance(release, str) or not re.fullmatch(r'[a-f0-9]{40}', release):
                 raise ValueError('The deployed software version could not be checked.')
+            if paired_release is not None and release != paired_release:
+                raise BackupRevisionChanged('The software and data phases started on different revisions.')
             config = dict(config, expectedSoftwareRevision=release)
         manual_data = getattr(args,'manual_data',None)
         if manual_data and config.get('scope')!='data':
@@ -744,7 +770,7 @@ def run(args):
             software_args.scheduled = False
             software_args.force = False
             software_args.refresh_tiers = False
-            if run(software_args):
+            if run_backup(software_args, paired_release=release):
                 raise RuntimeError('The matching software copy is not verified; previous recovery points were preserved.')
         state_file='software-backup-state.json' if config.get('scope')=='software' else 'office-backup-state.json'
         if manual_data:state_file='office-manual-data-state.json'
@@ -782,7 +808,7 @@ def run(args):
                 path, digest = pull(config, destination, **options)
                 break
             except (error.URLError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
-                if isinstance(exc, BackupPreparationError) or attempt == 2: raise
+                if isinstance(exc, (BackupPreparationError, BackupRevisionChanged)) or attempt == 2: raise
                 detail = f'HTTP {exc.code}' if isinstance(exc, error.HTTPError) else str(exc)
                 print('Backup attempt failed; retrying shortly:', type(exc).__name__, detail, file=sys.stderr, flush=True)
                 time.sleep(2 ** attempt * 5)
@@ -797,6 +823,8 @@ def run(args):
         except OSError as exc:
             raise RuntimeError('The verified ZIP was preserved, but its local success record could not be saved. No repeat download was started; check for a Windows file lock or task-owner access.') from exc
         return 0
+    except BackupRevisionChanged:
+        raise
     except (error.URLError, OSError, ValueError, RuntimeError, KeyError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
         print('Office backup failed:', type(exc).__name__, str(exc) if not isinstance(exc, error.HTTPError) else f'HTTP {exc.code}', file=sys.stderr)
         return 1
