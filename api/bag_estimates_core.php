@@ -19,9 +19,16 @@ function bag_estimates_rows(array $state,string $date,array $values=[]):array {
                 $billed+=(float)($bill['bags']??0);
             }
             $quantity=max(0.,(float)$r['netReceivedThroughEnd']-$billed);if($quantity<=0)continue;
-            $currency=strtoupper((string)($po['currency']??'PKR'));$proof=null;
-            foreach($history as $h)if($h['date']<=$date&&$h['currency']===$currency&&ee_key($h['supplier'])===ee_key($r['supplier'])&&ee_packing($h['packingSize'])===ee_packing($r['packingSize'])&&ee_key($h['specification'])===ee_key($r['bagType'])&&ee_key($h['brand'])===ee_key($r['brand'])&&$h['unitRate']>0){$proof=$h;break;}
+            $currency=strtoupper((string)($po['currency']??'PKR'));$proof=null;$comparable=null;
+            foreach($history as $bill){
+                if($bill['date']>$date||$bill['currency']!==$currency||ee_key($bill['supplier'])!==ee_key($r['supplier'])||
+                    ee_packing($bill['packingSize'])!==ee_packing($r['packingSize'])||ee_key($bill['specification'])!==ee_key($r['bagType'])||$bill['unitRate']<=0)continue;
+                $comparable??=$bill;
+                if(ee_key($bill['brand'])===ee_key($r['brand'])){$proof=$bill;break;}
+            }
+            $proof??=$comparable;
             $rate=$proof['unitRate']??null;$tax=$proof['taxRate']??null;$rateSource=$proof?'Comparable bill '.$proof['reference'].' · '.$proof['date']:'';
+            if($proof&&!empty($proof['brand'])&&ee_key($proof['brand'])!==ee_key($r['brand']))$rateSource.=' · '.$proof['brand'];
             // Explicit agreed PO rate is a supported fallback. A missing tax
             // designation is unknown, not an assumed exemption.
             if($rate===null&&is_numeric($line['ratePerBag']??null)&&(float)$line['ratePerBag']>0){

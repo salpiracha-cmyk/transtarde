@@ -18,9 +18,13 @@ $bs['bagSupplierBills']['BILLED']['bags']=400;be_check(count(bag_estimates_rows(
 $bs['bagSupplierBills']['BILLED']['status']='Cancelled';be_check(bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][0]['quantity']===400.,'cancelled actual bill restores estimate');
 $bs['bagPurchaseOrders']['P1']['lines'][1]['brand']='GHAZAL';
 $bs['bagSupplierBills']['OLD50']['brand']='MEGA';
+$comparable=bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][1];
+be_check($comparable['grossAmount']===24780.&&str_contains($comparable['rateSource'],'MEGA'),
+    'A comparable posted bill with the same supplier and bag specification supplies the estimate, with the source brand visible');
+$bs['bagSupplierBills']['OLD50']['packingSize']='25 kg';
 $missing=bag_estimates_rows($bs,'2026-09-30',$bv)['rows'][1];
 be_check($missing['amount']===null&&!$missing['excluded']&&$missing['reviewRequired']&&str_contains($missing['label'],'GHAZAL'),
-    'another brand never supplies the rate and the unpriced receipt remains visible for review');
+    'a different packing does not supply the rate and the unpriced receipt remains visible for review');
 require_once __DIR__.'/../../api/group_management_core.php';
 $reviewed=gm_cashflow_review([$missing],[$missing['id']=>['stamp'=>gm_cashflow_stamp($missing),'bagRate'=>72.5]],true);
 be_check($reviewed['rows'][0]['amount']===-21750.,'entered gross price is multiplied by the unbilled receipt count on the server');

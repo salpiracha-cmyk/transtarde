@@ -102,3 +102,25 @@ $bank=array_values(array_filter($assetFlow['rows'],static fn($row)=>$row['accoun
 near(array_sum(array_column($bank,'amount')),-4015,'Asset instalment still reduces actual bank cash');
 if(str_contains(implode(' ', $assetFlow['warnings']),'PAY')||!str_contains(implode(' ', $assetFlow['warnings']),'UNKNOWN'))
     throw new RuntimeException('Asset payments must not trigger a supplier identity warning, while unresolved trade amounts still do');
+
+$tradeBooks=['journals'=>['A'=>['id'=>'A','entity'=>'TTI','status'=>'Posted','date'=>'2026-07-02','lines'=>[
+    ['account'=>'2140','counterparty'=>'Example Party','debit'=>20000,'credit'=>0],
+    ['account'=>'1110','debit'=>0,'credit'=>20000],
+]]]];
+$tradeFlow=gm_cashflow_source($tradeBooks,'2026-10-01',[],[],[]);
+$reviewRow=array_values(array_filter($tradeFlow['rows'],static fn($r)=>isset($r['partyReviewStamp'])))[0];
+$id=$reviewRow['id'];$stamp=$reviewRow['partyReviewStamp'];
+$tradeBooks['partyCashflowReviews'][$id][$stamp]=['effectiveDate'=>'2026-10-01','treatment'=>'RECEIVABLE','reason'=>'Owner confirmed charge is recoverable'];
+$reviewed=gm_cashflow_source($tradeBooks,'2026-10-02',[],[],[]);
+$resolved=array_column($reviewed['rows'],null,'id')[$id];
+near($resolved['amount'],20000.,'Recoverable amount comes from the actual debit balance');
+if($resolved['excluded']||$resolved['cashflowSection']!=='customers'||$reviewed['warnings'])
+    throw new RuntimeException('Approved cash flow treatment must replace the party balance warning');
+$tradeBooks['partyCashflowReviews'][$id][$stamp]['treatment']='SETTLED';
+$settled=gm_cashflow_source($tradeBooks,'2026-10-02',[],[],[]);
+if(!array_column($settled['rows'],null,'id')[$id]['excluded']||$settled['warnings'])
+    throw new RuntimeException('A confirmed settled prior balance does not forecast a receipt');
+$tradeBooks['journals']['A']['lines'][0]['debit']=22000;
+$changed=gm_cashflow_source($tradeBooks,'2026-10-02',[],[],[]);
+if(empty($changed['warnings'])||isset(array_column($changed['rows'],null,'id')[$id]['partyCashflowReview']))
+    throw new RuntimeException('A changed source needs a fresh review');

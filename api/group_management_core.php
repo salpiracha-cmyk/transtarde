@@ -219,7 +219,7 @@ function gm_cashflow_source(array $state,string $date,?array $bankMasters=null,?
     $operationValues??=se_read_values();
     $result=gm_cashflow_scope(ee_cashflow(shipment_estimates_source(cfp_invoices(cfp_rows(cfn_source(gm_cashflow_scope(gm_financial_source($state,$date,$bankMasters,true)),$state,$date,$bankMasters),$state,$masters),$state,$date,$exports),$state,$exports,$operationValues,$date),$state,$date));
     require_once __DIR__.'/directors_trading_core.php';
-    return dt_loaded_cashflow($result,$state,$exports,$operationValues,$date);
+    return cfp_party_reviews(dt_loaded_cashflow($result,$state,$exports,$operationValues,$date),$state,$date);
 }
 function gm_cashflow_scope(array $source):array {
     foreach($source['rows'] as &$row){

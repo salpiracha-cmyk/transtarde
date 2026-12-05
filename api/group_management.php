@@ -5,6 +5,13 @@ require_once __DIR__.'/group_management_core.php';
 require_once __DIR__.'/directors_cost_defaults_core.php';
 header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: private, no-store');
 function gm_out(array $data,int $status=200):never {http_response_code($status);echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);exit;}
+function gm_save_report_store(string $path,array $state):void {
+    $keys=array_flip(['groupManagementRecords','groupManagementRequests','partyCashflowReviews','revision']);
+    $encoded=json_encode(array_intersect_key($state,$keys),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $temp=tempnam(TT_DATA_DIR,'gm-save-');if($temp===false)throw new RuntimeException('Report save unavailable.');
+    try{if(file_put_contents($temp,$encoded)!==strlen($encoded)||!rename($temp,$path))throw new RuntimeException('Report save failed.');}
+    finally{if(is_file($temp))unlink($temp);}
+}
 try {
     $user=tt_require_login();$origin=($_GET['origin']??'accounts')==='directors'?'Directors':'Accounts';$write=$_SERVER['REQUEST_METHOD']==='POST';
     if(!$write&&$_SERVER['REQUEST_METHOD']!=='GET')gm_out(['ok'=>false,'error'=>'Method not allowed.'],405);
@@ -28,8 +35,29 @@ try {
     try {
         $reportState=is_file($reportFile)?mr_decode_store((string)file_get_contents($reportFile)):[];
         $state['groupManagementRecords']=(array)($reportState['groupManagementRecords']??[]);$state['groupManagementRequests']=(array)($reportState['groupManagementRequests']??[]);$state['revision']=(int)($reportState['revision']??0);
+        $state['partyCashflowReviews']=(array)($reportState['partyCashflowReviews']??[]);
         $record=$state['groupManagementRecords'][$id]??['id'=>$id,'kind'=>$kind,'date'=>$date,'sections'=>[],'history'=>[],'createdAt'=>gmdate('c')];$result=[];
-        if($write){
+        if($write&&$action==='save-party-review'){
+            if($kind!=='DAILY'||!gm_permission($user,$kind,'Edit',$origin))gm_out(['ok'=>false,'error'=>'Cash Flow Edit permission is required.'],403);
+            $rowId=gm_text($body['rowId']??'',100);$reason=gm_text($body['reason']??'',500);
+            $treatment=gm_text($body['treatment']??'',20);
+            if($reason===''||!in_array($treatment,['RECEIVABLE','SETTLED','PENDING'],true))
+                throw new DomainException('Select the cash flow treatment and provide the reason.');
+            $choices=array_column(gm_cashflow_source($state,$date)['rows'],null,'id');$row=$choices[$rowId]??[];
+            $stamp=$row['partyReviewStamp']??'';
+            $version=(int)($state['partyCashflowReviews'][$rowId][$stamp]['version']??0);
+            if($stamp===''||!hash_equals($stamp,(string)($body['stamp']??''))||(int)($body['version']??-1)!==$version)
+                gm_out(['ok'=>false,'error'=>'The party balance or its review changed. Refresh and check the source again.'],409);
+            $before=$state['partyCashflowReviews'][$rowId][$stamp]??[];
+            $decision=['treatment'=>$treatment,'reason'=>$reason,'effectiveDate'=>$date,'version'=>$version+1,
+                'party'=>$row['party'],'entity'=>$row['entity'],'currency'=>$row['currency'],'amount'=>$row['amount'],'postIds'=>$row['postIds'],
+                'reviewedBy'=>$user['full_name']??$user['username'],'userId'=>(int)($user['id']??0),'reviewedAt'=>gmdate('c')];
+            $decision['history']=$before?array_merge((array)($before['history']??[]),[array_diff_key($before,['history'=>true])]):[];
+            $state['partyCashflowReviews'][$rowId][$stamp]=$decision;
+            $state['revision']++;
+            gm_save_report_store($reportFile,$state);
+            $result=['message'=>'Party cash flow review saved.'];
+        }elseif($write){
             if($action!=='save-section'&&!($action==='save-sheet'&&$kind==='DAILY'&&$section==='daily'))throw new DomainException('Select a valid report action.');
             $allowed=$kind==='ZAKAT'?['header','financials','properties','gold','shares','adjustments']:($kind==='COSTING'?['header','costing']:($kind==='DAILY'?['header','daily','adjustments']:['header','financials','adjustments']));
             if(!in_array($section,$allowed,true))throw new DomainException('Select a valid section.');
@@ -97,9 +125,7 @@ try {
                 }
                 if(in_array($kind,['CASHFLOW','DAILY'],true)){try{$capture=gcf_capture($record,$state);$comparison=gcf_comparison($record,$state,$capture);$record['cashflowSnapshotHistory'][]=['before'=>isset($record['cashflowSnapshot'])?array_intersect_key($record['cashflowSnapshot'],array_flip(['date','totalPKR','cashPKR','capturedAt'])):null,'savedAt'=>gmdate('c'),'savedBy'=>$user['username']??''];$record['cashflowSnapshot']=$capture;$record['cashflowComparison']=$comparison;}catch(DomainException $e){unset($record['cashflowSnapshot']);$record['cashflowComparison']=['available'=>false,'message'=>$e->getMessage()];}}
                 $state['groupManagementRecords'][$id]=$record;$state['groupManagementRequests'][$requestId]=['fingerprint'=>$fingerprint,'sectionVersion'=>$saved['version']];$state['revision']=(int)($state['revision']??0)+1;
-                $reportState=['groupManagementRecords'=>$state['groupManagementRecords'],'groupManagementRequests'=>$state['groupManagementRequests'],'revision'=>$state['revision']];
-                $encoded=json_encode($reportState,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$temp=tempnam(TT_DATA_DIR,'gm-save-');if($temp===false)throw new RuntimeException('Report save unavailable.');
-                try{if(file_put_contents($temp,$encoded)!==strlen($encoded)||!rename($temp,$reportFile))throw new RuntimeException('Report save failed.');}finally{if(is_file($temp))unlink($temp);}
+                gm_save_report_store($reportFile,$state);
                 $result=['sectionVersion'=>$saved['version'],'message'=>!empty($saved['complete'])?('Section completed.'.($kind==='ZAKAT'?' Assessment control updated; no new expense posted.':'')):'Section saved.'];
             }
         }

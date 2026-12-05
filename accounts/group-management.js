@@ -33,18 +33,48 @@ function sheetCollect(){const original=new Map(data.source.rows.map(row=>[row.id
  });
  sheetDrafts.daily.data.cashflowReview=reviews;
  $('gmEditor').querySelectorAll('[data-cash-rate]').forEach(el=>{sheetDrafts.header.data.rates[el.dataset.cashRate]=el.value;});for(const n of ['header','daily','adjustments']){section=n;draft=sheetDrafts[n];collect();}sheetDrafts.header.data.stockPrices=Object.fromEntries(Array.from($('gmEditor').querySelectorAll('[data-stock-price]'),el=>[el.dataset.stockPrice,el.value]));section='daily';draft=sheetDrafts.daily;}
+function partyReviews(){
+ const rows=data.source.rows.filter(r=>r.partyReviewStamp);
+ if(!rows.length)return '';
+ const options=[['PENDING','Review required'],['RECEIVABLE','Include as receivable'],['SETTLED','Settled / no cash expected']];
+ return '<details><summary>Supplier debit balances to review</summary>'+rows.map(row=>{
+  const saved=row.partyCashflowReview||{};
+  return '<form data-party-review="'+esc(row.id)+'"><h3>'+esc(row.party)+' · '+esc(row.entity)+' · '+esc(row.currency)+' '+money(row.amount)+'</h3>'+
+   '<p>'+esc(row.postIds.join(', '))+'</p><label>Cash Flow treatment<select name="treatment">'+options.map(([value,label])=>
+    '<option value="'+value+'" '+(value===(saved.treatment||'PENDING')?'selected':'')+'>'+label+'</option>').join('')+
+   '</select></label><label>Reason<input name="reason" required maxlength="500" value="'+esc(saved.reason??'')+'"></label>'+
+   '<button '+(!data.canEdit?'disabled':'')+'>Save party review</button></form>';
+ }).join('')+'</details>';
+}
+function wirePartyReviews(){
+ for(const form of $('gmEditor').querySelectorAll('[data-party-review]'))form.onsubmit=async event=>{
+  event.preventDefault();if(busy||!data.canEdit)return;
+  const row=data.source.rows.find(r=>r.id===form.dataset.partyReview);
+  if(!row)return;
+  const submit=form.querySelector('button');busy=true;submit.disabled=true;
+  try{
+   sheetCollect();
+   data=await call({action:'save-party-review',rowId:row.id,stamp:row.partyReviewStamp,version:row.partyCashflowReview?.version||0,
+    treatment:form.elements.treatment.value,reason:form.elements.reason.value});
+   drawCashSheet();$('gmEditor').querySelector('[data-party-review]')?.closest('details').setAttribute('open','');
+   message('Party cash flow review saved.');
+  }catch(error){message(error.message,true);}
+  finally{busy=false;submit.disabled=false;}
+ };
+}
 function drawCashSheet(){
  const stockWorkingOpen=!!$('gmEditor').querySelector('[data-stock-working]')?.open;
  const reason=$('gmReason')?.value||'', reviewed=$('gmReviewed')?.checked||false, adjustmentReviewed=$('gmAdjustReviewed')?.checked||false;
  const render=n=>{section=n;draft=sheetDrafts[n];return n==='header'?header():n==='daily'?dailyHTML():rowsHTML().replaceAll('gmReviewed','gmAdjustReviewed');};
  $('gmSections').innerHTML='';$('gmSummary').innerHTML='';$('gmEditor').innerHTML='<h2>Prepare Cash Flow · PKR</h2>'+render('header')+'<p>Foreign balances remain in their original currency. Enter the applicable PKR rate beside the balance; section totals and the final cash flow are in PKR.</p>'+window.TT_CASHFLOW_PRESENTATION.tables(cashSheetRows(),sheetDrafts.header.data.rates,true)+(data.source.warnings||[]).map(w=>'<p class="message error">'+esc(w)+'</p>').join('')+'<p id="gmSheetTotal" role="status"></p>'+(data.source.cashflowBasis==='PARTY_V2'?'<details data-stock-working '+(stockWorkingOpen?'open':'')+'><summary>Stock and commitment working · excluded from this cash-flow total</summary>':'')+'<h2>Stock market rates</h2><div class="grid">'+(data.dailySource.stockValuation?.rows||[]).map(r=>'<label>'+esc(r.entity+' / '+r.product+' · PKR per kg')+'<input type="number" min="0.000001" step="any" data-stock-price="'+esc(r.stockId)+'" value="'+esc(sheetDrafts.header.data.stockPrices?.[r.stockId]??r.ratePKRPerKg??'')+'" placeholder="Rate required"></label>').join('')+'</div>'+render('daily')+(data.source.cashflowBasis==='PARTY_V2'?'</details>':'')+render('adjustments')+'<label>Amendment reason<input id="gmReason"></label><div class="toolbar"><button id="gmSave" class="green">Save Cash Flow</button></div>';
- if(data.source.cashflowBasis==='PARTY_V2'){const review=$('gmReviewed').closest('label');review.lastChild.textContent=' I reviewed bank balances, customer receipts, advances, supplier balances and estimates.';$('gmEditor').insertBefore(review,$('gmSheetTotal'));}
+ if(data.source.cashflowBasis==='PARTY_V2'){const review=$('gmReviewed').closest('label');review.lastChild.textContent=' I reviewed bank balances, customer receipts, advances, supplier balances and estimates.';$('gmEditor').insertBefore(review,$('gmSheetTotal'));review.insertAdjacentHTML('beforebegin',partyReviews());wirePartyReviews();}
  section='daily';draft=sheetDrafts.daily;$('gmReason').value=reason;$('gmReviewed').checked=reviewed;$('gmAdjustReviewed').checked=adjustmentReviewed;wireDaily();
  $('gmDailyAdd').onclick=()=>{sheetCollect();sheetDrafts.daily.data.config.buckets.push({id:key(),label:'',commodity:'RICE',rawStockIds:[],purchaseIds:[],sales:[]});drawCashSheet();dirty=true;};
  $('gmEditor').querySelectorAll('[data-daily-remove]').forEach(b=>b.onclick=()=>{sheetCollect();sheetDrafts.daily.data.config.buckets.splice(Number(b.dataset.dailyRemove),1);drawCashSheet();dirty=true;});
  $('gmAdd').onclick=()=>{sheetCollect();sheetDrafts.adjustments.rows.push({id:'MANUAL-'+key(),label:'',type:'ADJUSTMENT',entity:'GROUP',currency:'PKR',amount:'',source:'Manual entry',basis:'User valuation / adjustment'});drawCashSheet();dirty=true;};
  $('gmEditor').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{sheetCollect();sheetDrafts.adjustments.rows.splice(Number(b.dataset.remove),1);drawCashSheet();dirty=true;});
  const sheetChanged=e=>{
+ if(e.target.closest('[data-party-review]'))return;
  const cashRow=e.target.closest('[data-cash-row]');
  if(e.target.matches('[data-cash-accept]')&&e.target.checked)cashRow.querySelectorAll('[data-cash-amount],[data-cash-bag-rate]').forEach(field=>{field.value='';});
  if(e.target.matches('[data-cash-amount],[data-cash-bag-rate]')){
