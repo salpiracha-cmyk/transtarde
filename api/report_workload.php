@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /** One expensive report or backup batch per application installation. */
 function tt_report_workload_lock(int $waitMilliseconds = 0) {
-    tt_ensure_data_dir();
+    if (!is_dir(TT_DATA_DIR)) tt_ensure_data_dir();
     $path = TT_DATA_DIR.'/.report-workload.lock';
     if (is_link($path)) throw new RuntimeException('Unsafe report workload lock.');
     $lock = @fopen($path, 'c+b');
@@ -20,6 +20,7 @@ function tt_report_workload_lock(int $waitMilliseconds = 0) {
 
 /** Retain the admission lock through JSON encoding and response completion. */
 function tt_require_report_capacity(): void {
+    if (session_status()===PHP_SESSION_ACTIVE) tt_release_read_session();
     $lock = tt_report_workload_lock(2500);
     if (!$lock) {
         http_response_code(503);

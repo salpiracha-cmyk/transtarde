@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/report_workload.php';
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/business_reports_core.php';
 require_once __DIR__.'/shipment_profitability_core.php';
@@ -21,7 +21,7 @@ try {
         if(!tt_verify_csrf((string)($input['csrf']??'')))br_out(['ok'=>false,'error'=>'Session expired. Refresh before saving.'],419);
     }
     $date=gm_date($_GET['date']??(new DateTimeImmutable('now',new DateTimeZone('Asia/Karachi')))->format('Y-m-d'));
-    if(!$write){tt_release_read_session();tt_require_report_capacity();}
+    if(!$write){tt_require_report_capacity();}
     $books=sp_read_books(TT_DATA_DIR.'/accounts.json');$ops=br_operations();$root=br_root($ops);$rates=dcd_group_rates($books,$date);
     if($kind==='arp'){
         $reviews=tt_fi_advice_read_json(TT_DATA_DIR.'/group-management.json');

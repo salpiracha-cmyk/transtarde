@@ -15,7 +15,7 @@ repo=Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix='tti-jv-flow-') as folder:
     root=Path(folder)
     (root/'api').mkdir();(root/'accounts').mkdir();(root/'data').mkdir()
-    for name in ['journal_vouchers.php','jv_decisions_core.php','accounts_reference.php']:
+    for name in ['report_workload.php', 'journal_vouchers.php','jv_decisions_core.php','accounts_reference.php']:
         shutil.copy2(repo/'api'/name,root/'api'/name)
     shutil.copy2(repo/'master_store.php',root/'master_store.php')
     shutil.copy2(repo/'accounts/accounting_master_v1.json',root/'accounts/accounting_master_v1.json')

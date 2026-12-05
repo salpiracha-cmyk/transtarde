@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/report_workload.php';
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__) . '/auth_store.php';
 require_once __DIR__ . '/accounts_source_store.php';
 require_once __DIR__.'/local_sales_scope.php';
@@ -52,7 +52,7 @@ try{
  if($_SERVER['REQUEST_METHOD']==='GET'){
   if(!tt_user_can_module_action($u,'Accounts','customer','View')&&!tt_user_can_module_action($u,'Mill','local','View'))lsp_out(['ok'=>false,'error'=>'Local Sales View permission required.'],403);
   $entity=isset($_GET['entity'])?lsp_entity((string)$_GET['entity']):null;
-  tt_release_read_session();tt_require_report_capacity();
+  tt_require_report_capacity();
   lsp_out(lsp_payload(lsp_read(),$entity));
  }
  if($_SERVER['REQUEST_METHOD']!=='POST')lsp_out(['ok'=>false,'error'=>'Method not allowed.'],405);

@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/report_workload.php';
+require_once __DIR__.'/report_workload.php';
 require_once __DIR__.'/fi_credit_advice_link.php';
 require_once __DIR__.'/contract_save_patch.php';
 require_once __DIR__.'/operations_policy.php';

@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/report_workload.php';
+require_once __DIR__.'/report_workload.php';
 require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/group_management_core.php';
 require_once __DIR__.'/directors_cost_defaults_core.php';

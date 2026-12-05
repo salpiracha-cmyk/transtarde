@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/report_workload.php';
+require_once __DIR__.'/report_workload.php';
 require_once dirname(__DIR__).'/document_filenames.php';
 
 require dirname(__DIR__).'/auth_store.php';
@@ -82,7 +82,6 @@ $workflowRegister=!acr_reports($user);
 
 $registerEntity=$postEntries?strtoupper(trim((string)($_GET['registerEntity']??''))):'';
 if($registerEntity!==''&&(!in_array($registerEntity,['TTI','BRM','TG'],true)||!tt_user_can_access_entity($user,$registerEntity,'View')))alb_fail('Company access denied.',403);
-tt_release_read_session();
 tt_require_report_capacity();
 $bankId=str_starts_with($account,'BANK|')?substr($account,5):'';
 $cashId=str_starts_with($account,'CASH|')?$account:'';

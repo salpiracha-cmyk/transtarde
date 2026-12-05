@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/report_workload.php';
+require_once __DIR__.'/api/report_workload.php';
 
 // Deployment alone does not switch existing installations. Enable only after
 // the CLI worker has been scheduled and observed running on the hosting account.
