@@ -154,15 +154,21 @@ $sharedBootstrap = <<<'HTML'
     localStorage.setItem(key,staged);
     if(fromBagBridge&&pending.get(key)===staged)bagBridgeValues.set(key,staged);
   };
-  let inboundRequest=null,inboundTag='';
+  let inboundRequest=null,inboundTag='',inboundRetryAfter=0;
   function getRemote(sync=true){
-    if(!sync&&inboundRequest)return;
+    if(!sync&&(inboundRequest||Date.now()<inboundRetryAfter))return;
     try{
       const x=new XMLHttpRequest();x.open('GET',endpoint+'?asset_refs=1&r='+Date.now(),!sync);x.withCredentials=true;
       if(sync){x.send();return x.status===200?JSON.parse(x.responseText):null}
       inboundRequest=x;x.timeout=15000;
       if(inboundTag)x.setRequestHeader('If-None-Match',inboundTag);
-      x.onload=()=>{if(inboundRequest===x)inboundRequest=null;if(x.status===200){try{const data=JSON.parse(x.responseText);if(exportWorkspaceBusy()||pending.size||inFlight.size){inboundTag='';deferInbound();return;}applyRemote(data,false);inboundTag=pending.size||inFlight.size?'':(x.getResponseHeader('ETag')||'');}catch{inboundTag='';}}};
+      x.onload=()=>{if(inboundRequest===x)inboundRequest=null;
+        if(x.status===429||x.status===503){
+          const retrySeconds=Number(x.getResponseHeader('Retry-After'))||0;
+          inboundRetryAfter=Date.now()+Math.max(10,retrySeconds)*1000;
+          return;
+        }
+        if(x.status===200){try{const data=JSON.parse(x.responseText);if(exportWorkspaceBusy()||pending.size||inFlight.size){inboundTag='';deferInbound();return;}applyRemote(data,false);inboundTag=pending.size||inFlight.size?'':(x.getResponseHeader('ETag')||'');}catch{inboundTag='';}}};
       x.onloadend=()=>{if(inboundRequest===x)inboundRequest=null;};x.send();
     }catch(e){if(!sync)inboundRequest=null;return null}
   }
