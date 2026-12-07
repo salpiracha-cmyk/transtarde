@@ -23,6 +23,41 @@ app = app.replace(
     shipment.bl={...shipment.bl,blNo:'BL-QA-001',onBoardDate:'2026-09-21',vessel:'MV OCEAN STAR',voyage:'V-108',consignee:buyer.name+' — '+buyer.address,notify:buyer.notifies[0].name+' — '+buyer.notifies[0].address,originals:3,copies:5,showSealNumbers:true};
     shipment.lc={saved:true,lcNo:'LC-QA-9001',lcDate:'2026-09-10',issuingBank:'FIRST INTERNATIONAL BANK, DUBAI',documents:['Commercial Invoice','Packing List'],conditions:[]};
     shipment.customs={...shipment.customs,description:'PAKISTAN LONG GRAIN IRRI-6 WHITE RICE',fiAllocations:[{number:'FI-QA-01',date:'2026-09-12',amount:12000,currency:'USD'}],gdRefs:[{number:'GD-QA-01',date:'2026-09-20'}],bank:'MEEZAN BANK LIMITED',iban:'PK66MEZN0001020103869880'};
+    window.__openEditor=(key)=>{
+      currentShipmentId=shipment.id;
+      const host=document.getElementById('app');
+      if(key==='bl')renderBL(host);else renderCOO(host);
+    };
+    window.__startNotifyFixture=()=>{
+      shipment.kind='lot';shipment.bl.descriptionAuto=false;shipment.bl.description='Original editable goods description';
+      state.contracts=[contract];state.shipments=[shipment];
+      state.customers.push({id:'C-MASTER',masterId:'MASTER-NOTIFY',name:'Fixture Logistics',address:'Warehouse 27\\nDock Road',country:'UAE',email:'office@example.com'});
+      let saved=structuredClone(state);
+      window.__notifyRegistrations=[];
+      window.TT_SHARED_SYNC={readCommitted:()=>JSON.stringify(saved),commitContractChanges:async(changes,matches)=>{
+        const next=structuredClone(saved);
+        for(const change of changes){
+          if(change.path[0]==='audits')next.audits.unshift(...change.value);
+          else if(change.path[2]==='customs')next.shipments[0].customs.gdRefs=structuredClone(change.value);
+          else next.shipments[0][change.path[2]]=structuredClone(change.value);
+        }
+        if(!matches(JSON.stringify(next)))throw Error('Draft acknowledgement mismatch.');
+        saved=next;
+      }};
+      const fetchOriginal=window.fetch;
+      window.fetch=async(url,init)=>{
+        if(url!=='/api/export_customers.php')return fetchOriginal(url,init);
+        const request=JSON.parse(init.body),parties=saved.shipments[0].bl.additionalNotifyParties;
+        if(!request.partyIds.every(id=>parties.some(party=>party.id===id&&!party.masterId)))throw Error('Customer registration preceded B/L acknowledgement.');
+        window.__notifyRegistrations.push(...request.partyIds);
+        return new Response(JSON.stringify({ok:true}));
+      };
+      copyCommittedShipmentFiles=async()=>{};
+      closeLotEditor=()=>{};
+      window.__savedNotifyFixture=()=>structuredClone(saved.shipments[0]);
+      window.__longNotifyDraft=()=>blDraftDoc({...shipment,bl:{...shipment.bl,descriptionAuto:false,description:'Original editable goods description',additionalNotifyParties:Array.from({length:21},(_,i)=>({id:'notify-'+i,name:'Additional company '+(i+2),address:'Warehouse '+(i+2)+'\\nPort dock\\nExport terminal\\nHarbour Road',email:'operations@example.com'}))}},contract);
+      window.__openEditor('bl');
+    };
     return {
       commercialInvoice:commercialInvoiceDoc(shipment,contract,false),
       packingList:packingListDoc(shipment,contract,false),
@@ -101,6 +136,75 @@ const css = fs.readFileSync(path.join(root, 'exports', 'app.css'), 'utf8');
     assert.ok(Math.abs(previewSizes[key].width-width*72/25.4)<.1);
     assert.ok(Math.abs(previewSizes[key].height-height*72/25.4)<.1);
   }
+  await page.evaluate(()=>{document.getElementById('printRoot').innerHTML='';window.__startNotifyFixture();});
+  const seal=page.getByRole('checkbox',{name:'SHOW SEAL NUMBER'}),tg=page.getByRole('checkbox',{name:'ON BEHALF OF TG'});
+  assert.equal(await tg.isChecked(),false);
+  await tg.check();await seal.uncheck();
+  assert.match(await page.locator('.lotPreviewPaper').innerText(),/ON BEHALF OF TRANSGRAINS FOODSTUFF TRADING LLC/);
+  assert.equal(await page.locator('.lotPreviewPaper .oceanBlContainers').getByText('SEAL',{exact:true}).count(),0);
+  const add=page.getByRole('button',{name:'+ Add Notify Party',exact:true});
+  await add.click();await page.locator('[data-notify-master]').selectOption('MASTER-NOTIFY');
+  await add.click();
+  await page.getByLabel('Company name',{exact:true}).fill('Blue Port Handling');
+  await page.getByLabel('Complete address',{exact:true}).fill('Berth 4\nHarbour Road');
+  await page.getByLabel('Email',{exact:true}).fill('notify@example.com');
+  const save=()=>page.locator('#saveBL').evaluate(button=>button.onclick());
+  assert.equal(await save(),true);
+  const lot=await page.evaluate(()=>window.__savedNotifyFixture());
+  const [master,manual]=lot.bl.additionalNotifyParties;
+  assert.equal(lot.bl.showSealNumbers,false);assert.equal(lot.bl.onBehalfOfTG,true);
+  assert.equal(master.masterId,'MASTER-NOTIFY');assert.equal(manual.address,'Berth 4\nHarbour Road');
+  assert.equal(lot.bl.description,'Original editable goods description');
+  assert.deepEqual(await page.evaluate(()=>window.__notifyRegistrations),[manual.id]);
+  await page.evaluate(()=>window.__openEditor('coo'));
+  assert.equal(await page.locator('#cooConsigneeChoice').inputValue(),'buyer');
+  await page.locator('#cooConsigneeChoice').selectOption('bl-notify:'+manual.id);
+  assert.match(await page.locator('.cooFixedConsignee').innerText(),/Blue Port Handling[\s\S]+Berth 4/);
+  await page.locator('#saveCOO').evaluate(button=>button.onclick());
+  assert.equal((await page.evaluate(()=>window.__savedNotifyFixture())).coo.consigneeChoice,'bl-notify:'+manual.id);
+  await page.evaluate(()=>window.__openEditor('bl'));
+  assert.equal(await tg.isChecked(),true);assert.equal(await seal.isChecked(),false);
+  await page.getByRole('button',{name:'Move Notify Party 3 up'}).click();
+  await page.locator('[data-notify-field="address"]').fill('Berth 9\nHarbour Road');
+  await tg.uncheck();await seal.check();
+  assert.equal(await save(),true);
+  await page.evaluate(()=>window.__openEditor('coo'));
+  assert.equal(await page.locator('#cooConsigneeChoice').inputValue(),'bl-notify:'+manual.id);
+  assert.match(await page.locator('.cooFixedConsignee').innerText(),/Berth 9/);
+  await page.evaluate(()=>window.__openEditor('bl'));
+  assert.equal(await tg.isChecked(),false);assert.equal(await seal.isChecked(),true);
+  await page.locator('.blNotifyRow').first().getByRole('button',{name:'Remove'}).click();
+  assert.equal(await save(),true);
+  await page.evaluate(()=>window.__openEditor('coo'));
+  assert.equal(await page.locator('#cooConsigneeChoice').inputValue(),'');
+  assert.match(await page.locator('#cooConsigneeDetails').innerText(),/no longer/);
+  assert.equal(await page.locator('#printCOODraft').isDisabled(),true);
+  await page.evaluate(()=>window.__openEditor('bl'));
+  for(const width of [1500,380]){
+    await page.setViewportSize({width,height:980});
+    const flags=await page.locator('.blDraftFlags').evaluate(row=>[...row.querySelectorAll('label')].map(label=>{
+      const text=document.createRange();text.selectNode(label.lastChild);
+      const input=label.querySelector('input').getBoundingClientRect(),word=text.getBoundingClientRect();
+      return {labelTop:label.getBoundingClientRect().top,aligned:input.right<word.left&&Math.abs(input.y+input.height/2-word.y-word.height/2)<5,lines:text.getClientRects().length};
+    }));
+    assert.ok(flags.every(flag=>flag.aligned&&flag.lines===1));
+    if(width===1500)assert.equal(flags[0].labelTop,flags[1].labelTop);
+    await page.locator('.blDraftFlags').screenshot({path:path.join(outputDir,'bl-controls-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1500,height:1100});
+  const longPdf=await page.evaluate(async()=>{
+    const root=document.getElementById('printRoot');
+    root.setAttribute('aria-hidden','false');root.innerHTML=window.__longNotifyDraft();
+    if(!window.TT_PAGINATE_OCEAN_BL(root))throw Error('B/L preview did not paginate.');
+    const pages=[...root.querySelectorAll('.docPage')];
+    const text=root.textContent,blob=await window.TT_SHIPMENT_FILES.pdf(window.__longNotifyDraft(),window.__fitExportPreview,{preview:true});
+    const bytes=await blob.arrayBuffer(),pdf=await window.PDFLib.PDFDocument.load(bytes);
+    return {pages:pages.length,pdfPages:pdf.getPageCount(),text,bytes:[...new Uint8Array(bytes)]};
+  });
+  assert.ok(longPdf.pages>1);assert.equal(longPdf.pages,longPdf.pdfPages);
+  assert.ok(longPdf.text.indexOf('Original editable goods description')<longPdf.text.indexOf('NOTIFY PARTY 2:'));
+  for(let i=2;i<=22;i++)assert.ok(longPdf.text.includes(`NOTIFY PARTY ${i}:`));
+  fs.writeFileSync(path.join(outputDir,'bl-notify-continuation.pdf'),Buffer.from(longPdf.bytes));
   fs.writeFileSync(path.join(outputDir, 'report.json'), JSON.stringify(Object.fromEntries(Object.entries(report).map(([name, value]) => [name, { ...value, text: undefined }])), null, 2));
   await browser.close();
   require('node:child_process').execFileSync(process.execPath, [path.join(__dirname, 'document_revision_20260919_browser_qa.js')], { stdio: 'inherit', env: process.env });
