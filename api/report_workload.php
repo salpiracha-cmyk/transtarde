@@ -21,7 +21,9 @@ function tt_report_workload_lock(int $waitMilliseconds = 0) {
 /** Retain the admission lock through JSON encoding and response completion. */
 function tt_require_report_capacity(): void {
     if (session_status()===PHP_SESSION_ACTIVE) tt_release_read_session();
+    $started = hrtime(true);
     $lock = tt_report_workload_lock(2500);
+    $waitMs = (int)round((hrtime(true)-$started)/1000000);
     if (!$lock) {
         http_response_code(503);
         header('Content-Type: application/json; charset=UTF-8');
@@ -31,5 +33,17 @@ function tt_require_report_capacity(): void {
         echo json_encode(['ok'=>false,'error'=>'Another report or a backup batch is using the server. Please retry in a few seconds.']);
         exit;
     }
-    register_shutdown_function(static function () use ($lock): void { fclose($lock); });
+    register_shutdown_function(static function () use ($lock, $started, $waitMs): void {
+        fclose($lock);
+        $elapsedMs = (int)round((hrtime(true)-$started)/1000000);
+        // Slow-only, bounded metadata; never log query parameters, session or book contents.
+        if ($elapsedMs >= 2000) {
+            $route = basename((string)($_SERVER['SCRIPT_NAME'] ?? 'unknown'));
+            if (!preg_match('/^[a-zA-Z0-9_.-]{1,80}$/D', $route)) $route = 'unknown';
+            error_log('TT_REPORT_WORKLOAD '.json_encode([
+                'route'=>$route, 'elapsedMs'=>$elapsedMs, 'waitMs'=>$waitMs,
+                'status'=>http_response_code(), 'peakBytes'=>memory_get_peak_usage(true)
+            ]));
+        }
+    });
 }
