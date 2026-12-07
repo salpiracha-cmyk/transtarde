@@ -50,8 +50,10 @@ function tt_office_worker_tick(string $password, int $seconds = 40): bool {
                     // worker tick resumes from the saved cursor.
                     $capacity = tt_report_workload_lock();
                     if (!$capacity) return true;
+                    $stage = (string)($m['stage'] ?? '');
+                    $stageStarted = hrtime(true);
                     try {
-                        $m = match ($m['stage'] ?? '') {
+                        $m = match ($stage) {
                             'queued' => tt_office_job_generate($m, $password),
                             'building' => tt_office_job_build_step($m, $password, 4194304),
                             'verifying' => tt_office_job_verify_step($m, $password, 8),
@@ -59,6 +61,14 @@ function tt_office_worker_tick(string $password, int $seconds = 40): bool {
                         };
                     } finally {
                         fclose($capacity);
+                        $elapsedMs = (int)round((hrtime(true)-$stageStarted)/1000000);
+                        if ($elapsedMs >= 5000) {
+                            error_log('TT_BACKUP_WORKLOAD '.json_encode([
+                                'scope'=>$scope,
+                                'stage'=>in_array($stage,['queued','building','verifying'],true)?$stage:'unknown',
+                                'elapsedMs'=>$elapsedMs,'peakBytes'=>memory_get_peak_usage(true)
+                            ]));
+                        }
                     }
                     if (($m['state'] ?? '') === 'preparing') usleep(2000000);
                 }

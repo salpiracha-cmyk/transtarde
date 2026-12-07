@@ -210,16 +210,19 @@ function er_export_receipt_rows(array $receipt): array {
     return $rows;
 }
 function er_merge_export_receipt(array $root,array $receipt): array {
-    $existing=[];foreach((array)($root['accountsReceipts']??[]) as $row)if(!is_array($row)||(string)($row['_accountsReceiptId']??'')!==(string)$receipt['id'])$existing[]=$row;
-    $root['accountsReceipts']=array_values(array_merge($existing,er_export_receipt_rows($receipt)));return $root;
+    $existing=[];$current=[];foreach((array)($root['accountsReceipts']??[]) as $row){if(!is_array($row)||(string)($row['_accountsReceiptId']??'')!==(string)$receipt['id'])$existing[]=$row;else $current[]=$row;}
+    $desired=er_export_receipt_rows($receipt);
+    // Identical persisted projections do not need a new operation revision.
+    // Compare serialized values because JSON round trips may turn 1.0 into 1.
+    if(json_encode($current,JSON_THROW_ON_ERROR)===json_encode($desired,JSON_THROW_ON_ERROR))return $root;
+    $root['accountsReceipts']=array_values(array_merge($existing,$desired));return $root;
 }
-function er_reconcile_export_receipts(array $store): void {
-    $root=er_operations_root();
+function er_reconcile_export_receipts(array $store, array $root): void {
     $existing=[];foreach((array)($root['accountsReceipts']??[]) as $row)if(is_array($row)){$key=(string)($row['_accountsReceiptId']??'');$existing[$key]=($existing[$key]??true)&&!empty($row['receiptType'])&&($row['date']??'')===($store['exportReceipts'][$key]['date']??null);}
     foreach((array)($store['exportReceipts']??[]) as $receipt){
         if(!is_array($receipt))continue;
         if(($receipt['status']??'')==='Reversed for Amendment'){if(isset($existing[(string)($receipt['id']??'')]))er_write_export_receipts_to_ops($receipt);continue;}
-        if(!er_export_receipt_rows($receipt)||!empty($existing[(string)($receipt['id']??'')]))continue;
+        if(!empty($existing[(string)($receipt['id']??'')])||!er_export_receipt_rows($receipt))continue;
         er_write_export_receipts_to_ops($receipt);
     }
 }
@@ -229,7 +232,7 @@ function er_write_export_receipts_to_ops(array $receipt): void {
         try{
             $select=$db->prepare('SELECT payload,version FROM tt_operation_records WHERE storage_key=? FOR UPDATE');$select->execute([TT_EXPORT_STORE_KEY]);$record=$select->fetch();
             if(!is_array($record))throw new RuntimeException('Current Export V3 operational record was not found.');
-            $root=er_merge_export_receipt(er_decode_export_root($record['payload']??''),$receipt);$payload=json_encode($root,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);$version=(int)($record['version']??0)+1;$now=gmdate('Y-m-d H:i:s.u');
+            $before=er_decode_export_root($record['payload']??'');$root=er_merge_export_receipt($before,$receipt);if($root===$before){$db->commit();return;}$payload=json_encode($root,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);$version=(int)($record['version']??0)+1;$now=gmdate('Y-m-d H:i:s.u');
             $update=$db->prepare('UPDATE tt_operation_records SET payload=?,version=?,updated_at=?,updated_by=?,updated_by_user=?,updated_by_module=? WHERE storage_key=?');$update->execute([$payload,$version,$now,'Accounts Receipt Engine',null,'Accounts',TT_EXPORT_STORE_KEY]);
             $history=$db->prepare('INSERT INTO tt_operation_history (storage_key,version,payload_sha256,updated_at,updated_by,updated_by_user,updated_by_module) VALUES (?,?,?,?,?,?,?)');$history->execute([TT_EXPORT_STORE_KEY,$version,hash('sha256',$payload),$now,'Accounts Receipt Engine',null,'Accounts']);$db->commit();return;
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
@@ -237,14 +240,14 @@ function er_write_export_receipts_to_ops(array $receipt): void {
     tt_ensure_data_dir();$h=fopen(TT_EXPORT_OPS_FILE,'c+');if($h===false||!flock($h,LOCK_EX))throw new RuntimeException('Export operational storage unavailable.');
     try{
         rewind($h);$raw=stream_get_contents($h);$ops=$raw?json_decode($raw,true):null;if(!is_array($ops))$ops=['revision'=>0,'values'=>[],'meta'=>[]];$root=er_decode_export_root($ops['values'][TT_EXPORT_STORE_KEY]??'');if(!$root)throw new RuntimeException('Current Export V3 operational record was not found.');
-        $root=er_merge_export_receipt($root,$receipt);$ops['values'][TT_EXPORT_STORE_KEY]=json_encode($root,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);$ops['revision']=(int)($ops['revision']??0)+1;$keyVersion=(int)($ops['meta'][TT_EXPORT_STORE_KEY]['version']??0)+1;$ops['meta'][TT_EXPORT_STORE_KEY]=['version'=>$keyVersion,'updatedAt'=>gmdate('c'),'updatedBy'=>'Accounts Receipt Engine','userId'=>0,'module'=>'Accounts'];
+        $before=$root;$root=er_merge_export_receipt($root,$receipt);if($root===$before)return;$ops['values'][TT_EXPORT_STORE_KEY]=json_encode($root,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);$ops['revision']=(int)($ops['revision']??0)+1;$keyVersion=(int)($ops['meta'][TT_EXPORT_STORE_KEY]['version']??0)+1;$ops['meta'][TT_EXPORT_STORE_KEY]=['version'=>$keyVersion,'updatedAt'=>gmdate('c'),'updatedBy'=>'Accounts Receipt Engine','userId'=>0,'module'=>'Accounts'];
         $encodedOperations=json_encode($ops,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);rewind($h);if(!ftruncate($h,0))throw new RuntimeException('Export operational storage could not be updated.');if(fwrite($h,$encodedOperations)!==strlen($encodedOperations))throw new RuntimeException('Export operational storage could not be updated.');fflush($h);
     }finally{flock($h,LOCK_UN);fclose($h);}
 }
 
 try{
     $user=tt_require_login();if(!tt_user_can_open_module($user,'Accounts'))er_respond(['ok'=>false,'error'=>'Accounts permission required.'],403);
-    if($_SERVER['REQUEST_METHOD']==='GET'){if(!tt_user_can_module_action($user,'Accounts','customer','View')&&!tt_user_can_module_action($user,'Accounts','cashbank','View'))er_respond(['ok'=>false,'error'=>'Customer or Cash / Bank View permission required.'],403);$entity=er_entity((string)($_GET['entity']??'TTI'));if(function_exists('tt_user_can_access_entity')&&!tt_user_can_access_entity($user,$entity,'View'))er_respond(['ok'=>false,'error'=>'Company View permission required.'],403);tt_require_report_capacity();$store=er_read_accounts();$store=tt_fi_advice_project($store,er_operations_root());try{er_reconcile_export_receipts($store);}catch(Throwable $syncError){error_log('Export receipt background projection retry: '.$syncError->getMessage());}$includeSavedCarry=false;if(!empty($store['carryForwardShipments'])){require_once __DIR__.'/carry_forward_core.php';$includeSavedCarry=cf_management($user,$entity)&&cf_management($user,'TG');}$sources=er_sources($store,$entity,$includeSavedCarry);$masters=array_values(er_master_rows());$receipts=[];foreach((array)$store['exportReceipts'] as $r)if(is_array($r)&&($r['entity']??'')===$entity)$receipts[]= $r+['amendmentAllocations'=>ale_receipt_allocations($store,$r)];usort($receipts,static fn($a,$b)=>strcmp((string)($b['date']??''),(string)($a['date']??''))?:strcmp((string)($b['id']??''),(string)($a['id']??'')));er_respond(['ok'=>true,'entity'=>$entity,'revision'=>(int)($store['revision']??0),'sources'=>$sources,'deductionMaster'=>$masters,'receipts'=>$receipts,'forwardBookings'=>fwb_rows($store,$entity,fwb_today()),'pendingTg'=>er_pending_tg($store,$entity),'serverNow'=>gmdate('c')]);}
+    if($_SERVER['REQUEST_METHOD']==='GET'){if(!tt_user_can_module_action($user,'Accounts','customer','View')&&!tt_user_can_module_action($user,'Accounts','cashbank','View'))er_respond(['ok'=>false,'error'=>'Customer or Cash / Bank View permission required.'],403);$entity=er_entity((string)($_GET['entity']??'TTI'));if(function_exists('tt_user_can_access_entity')&&!tt_user_can_access_entity($user,$entity,'View'))er_respond(['ok'=>false,'error'=>'Company View permission required.'],403);tt_require_report_capacity();$store=er_read_accounts();$root=er_operations_root();$store=tt_fi_advice_project($store,$root);try{er_reconcile_export_receipts($store,$root);}catch(Throwable $syncError){error_log('Export receipt background projection retry: '.$syncError->getMessage());}$includeSavedCarry=false;if(!empty($store['carryForwardShipments'])){require_once __DIR__.'/carry_forward_core.php';$includeSavedCarry=cf_management($user,$entity)&&cf_management($user,'TG');}$sources=er_sources($store,$entity,$includeSavedCarry);$masters=array_values(er_master_rows());$receipts=[];foreach((array)$store['exportReceipts'] as $r)if(is_array($r)&&($r['entity']??'')===$entity)$receipts[]= $r+['amendmentAllocations'=>ale_receipt_allocations($store,$r)];usort($receipts,static fn($a,$b)=>strcmp((string)($b['date']??''),(string)($a['date']??''))?:strcmp((string)($b['id']??''),(string)($a['id']??'')));er_respond(['ok'=>true,'entity'=>$entity,'revision'=>(int)($store['revision']??0),'sources'=>$sources,'deductionMaster'=>$masters,'receipts'=>$receipts,'forwardBookings'=>fwb_rows($store,$entity,fwb_today()),'pendingTg'=>er_pending_tg($store,$entity),'serverNow'=>gmdate('c')]);}
     if($_SERVER['REQUEST_METHOD']!=='POST')er_respond(['ok'=>false,'error'=>'Method not allowed.'],405);if(!er_can_write($user))er_respond(['ok'=>false,'error'=>'Accounts Create / Edit / Approve permission required.'],403);
     $body=json_decode((function_exists('tt_accounts_input')?tt_accounts_input():file_get_contents('php://input'))?:'{}',true);if(!is_array($body)||!tt_verify_csrf((string)($body['csrf']??'')))er_respond(['ok'=>false,'error'=>'Your session expired. Refresh and try again.'],419);
     if(($body['action']??'')==='correct_date'){

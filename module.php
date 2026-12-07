@@ -154,15 +154,21 @@ $sharedBootstrap = <<<'HTML'
     localStorage.setItem(key,staged);
     if(fromBagBridge&&pending.get(key)===staged)bagBridgeValues.set(key,staged);
   };
-  let inboundRequest=null,inboundTag='';
+  let inboundRequest=null,inboundTag='',inboundRetryAfter=0;
   function getRemote(sync=true){
-    if(!sync&&inboundRequest)return;
+    if(!sync&&(inboundRequest||Date.now()<inboundRetryAfter))return;
     try{
       const x=new XMLHttpRequest();x.open('GET',endpoint+'?asset_refs=1&r='+Date.now(),!sync);x.withCredentials=true;
       if(sync){x.send();return x.status===200?JSON.parse(x.responseText):null}
       inboundRequest=x;x.timeout=15000;
       if(inboundTag)x.setRequestHeader('If-None-Match',inboundTag);
-      x.onload=()=>{if(inboundRequest===x)inboundRequest=null;if(x.status===200){try{const data=JSON.parse(x.responseText);if(exportWorkspaceBusy()||pending.size||inFlight.size){inboundTag='';deferInbound();return;}applyRemote(data,false);inboundTag=pending.size||inFlight.size?'':(x.getResponseHeader('ETag')||'');}catch{inboundTag='';}}};
+      x.onload=()=>{if(inboundRequest===x)inboundRequest=null;
+        if(x.status===429||x.status===503){
+          const retrySeconds=Number(x.getResponseHeader('Retry-After'))||0;
+          inboundRetryAfter=Date.now()+Math.max(10,retrySeconds)*1000;
+          return;
+        }
+        if(x.status===200){try{const data=JSON.parse(x.responseText);if(exportWorkspaceBusy()||pending.size||inFlight.size){inboundTag='';deferInbound();return;}applyRemote(data,false);inboundTag=pending.size||inFlight.size?'':(x.getResponseHeader('ETag')||'');}catch{inboundTag='';}}};
       x.onloadend=()=>{if(inboundRequest===x)inboundRequest=null;};x.send();
     }catch(e){if(!sync)inboundRequest=null;return null}
   }
@@ -756,7 +762,7 @@ if($id==='milling')$brandHead.='<style id="milling-production-layout">'.$product
 if($localSalesView)$brandHead.='<style>.panel,#localSalesViews{display:none!important}#local.active,#millLanding.active{display:block!important}</style>';
 $headPos = stripos($html, '</head>');
 if ($headPos !== false) $html = substr_replace($html, $brandHead.'<script src="/shared-reads.js"></script>'.$bootstrap.$sharedBootstrap, $headPos, 0);
-$accountsSourceBridge = '<script src="mill-duplicate-approvals.js"></script><script src="accounts/source-bridge.js?v=20261117-pohanch-receipts"></script><script src="accounts/loading-programme-sync.js?v=20260924-explicit-actions-1"></script><script src="accounts/bag-control-bridge.js?v=20260924-explicit-actions-1"></script>';
+$accountsSourceBridge = '<script src="mill-duplicate-approvals.js"></script><script src="accounts/source-bridge.js?v=20261207-read-backoff"></script><script src="accounts/loading-programme-sync.js?v=20260924-explicit-actions-1"></script><script src="accounts/bag-control-bridge.js?v=20260924-explicit-actions-1"></script>';
 $brandBody = '<script src="/session-activity.js?v=20261207-idle-2h"></script><script src="/brand-theme.js?v=20261006-number-entry-1"></script>';
 $brandBody .= '<script src="/global-validation.js?v=20260909-1"></script>';
 if ($id === 'exports') $brandBody .= '<script src="/customer-contract-options.js?v=20260911-reports-1&fix=20261003-no-legacy-completion-1"></script>';

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const sandbox={window:{},document:{querySelector:()=>null},localStorage:{getItem:()=>null},Intl,TextEncoder,Uint8Array,DataView,Blob};
 vm.createContext(sandbox);
 let source=fs.readFileSync('accounts/all-ledgers-ui.js','utf8');
-source=source.replace('window.TT_ALL_LEDGERS={','window.__ledgerTest={setCategory:c=>category=c,setAccount:a=>account=a,setRows:r=>data={rows:r,accounts:[],currency:"PKR"},statementRows,postingRows,rowsHtml,totals,registerTotals,tableHtml,displayRef};window.TT_ALL_LEDGERS={');
+source=source.replace('window.TT_ALL_LEDGERS={','window.__ledgerTest={setCategory:c=>category=c,setAccount:a=>account=a,setRows:r=>data={rows:r,accounts:[],currency:"PKR"},statementRows,postingRows,rowsHtml,totals,registerTotals,tableHtml,displayRef,postingTruckLabels};window.TT_ALL_LEDGERS={');
 vm.runInContext(source,sandbox);
 const t=sandbox.window.__ledgerTest;
 t.setRows([
@@ -34,3 +34,20 @@ const exportRows=Array.from(t.statementRows());assert(exportRows.some(row=>row[0
 console.log('PASS all-company register currency labels, separate subtotals and shared print/Excel statement');
 
 t.setCategory('bank');t.setAccount('BANK|AED');t.setRows([{voucher:'FEE',date:'2026-07-13',credit:16000,debit:0,balance:-16000},{voucher:'FEE',date:'2026-07-13',credit:30,debit:0,balance:-16030,bankChargeComponent:'Online Banking Charges'},{voucher:'FEE',date:'2026-07-13',credit:1.5,debit:0,balance:-16031.5,bankChargeComponent:'VAT on Online Banking Charges'}]);assert.equal(t.postingRows().length,3,'Bank statement keeps principal, fee and VAT visible separately');assert.deepEqual(Array.from(t.postingRows().map(r=>r.credit)),[16000,30,1.5]);console.log('PASS bank statement preserves separate fee/VAT lines and running balances under one Post ID');
+
+const truckLabel=t.postingTruckLabels({meta:{allocations:[
+ {billId:'B1',sourceKey:'R1',truck:'TRUCK-1'},
+ {billId:'B1',sourceKey:'R1|BROKERAGE',truck:'TRUCK-1'},
+ {billId:'B1',sourceKey:'R2',truck:'TRUCK-2'},
+ {billId:'B2',sourceKey:'R1',truck:'TRUCK-3'},
+ {billId:'B1',sourceKey:'R3',truck:'TRUCK-4'},
+ {billId:'B1',sourceKey:'R3',truck:'TRUCK-5'}
+]}});
+assert.equal(truckLabel({billId:'B1',sourceKey:'R1'}),'Truck TRUCK-1');
+assert.equal(truckLabel({billId:'B1',sourceKey:'R1|BROKERAGE'}),'Truck TRUCK-1');
+assert.equal(truckLabel({billId:'B1',sourceKey:'R2'}),'Truck TRUCK-2');
+assert.equal(truckLabel({billId:'B2',sourceKey:'R1'}),'Truck TRUCK-3');
+assert.equal(truckLabel({billId:'B1',sourceKey:'R3'}),'');
+assert.equal(truckLabel({account:'1110'}),'');
+assert.equal(truckLabel({truckNo:'DIRECT-1'}),'Truck DIRECT-1');
+console.log('Saved posting truck labels match their bill and source, including brokerage rows');
