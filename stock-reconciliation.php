@@ -57,4 +57,4 @@ document.querySelectorAll('[data-stock-review]').forEach(form=>form.addEventList
  try{const response=await fetch('/api/stock_reconciliation_review.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({entity:<?=json_encode($entity)?>,csrf:window.TT_SESSION.csrf,revision:<?=json_encode($reviewRevision)?>,confirmationId:form.dataset.id,reason:form.elements.reason.value})});const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'Review could not save.');location.reload();}
  catch(error){message.textContent=error.message;button.disabled=false;form.dataset.busy='0';}
 }));
-</script><script src="/session-activity.js?v=20260929-1"></script></body></html>
+</script><script src="/session-activity.js?v=20261207-idle-2h"></script></body></html>

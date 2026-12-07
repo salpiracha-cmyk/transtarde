@@ -49,6 +49,6 @@ ob_start();
 <button type="submit" class="primary">Save settings</button> <button type="submit" name="action" value="check" formnovalidate>Check saved connections</button></form>
 <section><h2>When all readers fail</h2><p>Keep the document and use manual entry. Extracted fields always require review before the existing Save action.</p></section></main>
 <script>window.READER_SETTINGS=<?=json_encode($settings,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script><script src="admin/document-reader-settings.js"></script>
-<script>window.TT_SESSION={csrf:<?=json_encode(tt_csrf())?>};</script><script src="session-activity.js"></script></body></html>
+<script>window.TT_SESSION={csrf:<?=json_encode(tt_csrf())?>};</script><script src="session-activity.js?v=20261207-idle-2h"></script></body></html>
 <?php echo tt_version_local_assets((string)ob_get_clean());
 ?>

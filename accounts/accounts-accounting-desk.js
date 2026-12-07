@@ -873,9 +873,8 @@
         alert(`Soda ${record.sodaNo} amended. The change and reason were added to its audit history.`);
         renderSodaSearch(host);
       } else {
-        const saved = sodaData.sodas.find(row => row.id === result.created?.id) || result.created;
         renderSodaNew(host);
-        if (saved) printSoda(saved);
+        if (result.created?.id) printSoda(result.created);
       }
     };
   }

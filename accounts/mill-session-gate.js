@@ -1,7 +1,7 @@
 /* A resumed Mill tab must confirm its session before accepting entry. No record posts. */
 (()=>{'use strict';
  if(window.TT_MODULE_ACCESS?.moduleId!=='milling')return;
- const IDLE_MS=15*60*1000,nativeFetch=window.fetch.bind(window);
+ const IDLE_MS=2*60*60*1000,nativeFetch=window.fetch.bind(window);
  let ready=false,expired=false,checking=null,deadline=0,lastInteraction=Date.now(),needsCheck=true,oldInert=false,ownedMain=null,previousFocus=null;
  const panelId='ttMillSessionGate',dialogId='ttMillIdleDialog',logoutUrl='/logout.php?reason=inactive';
  let logoutConfirmed=false;
@@ -25,7 +25,7 @@
   dialog.setAttribute('aria-labelledby','ttMillIdleTitle');
   dialog.style.cssText='width:min(24rem, calc(100% - 3rem));padding:1.25rem;border:1px solid #ccd6c8;border-radius:12px;color:#203022;background:#fff;box-shadow:0 12px 40px #0005';
   const heading=document.createElement('h2');heading.id='ttMillIdleTitle';heading.textContent='Session expired';
-  const message=document.createElement('p');message.textContent='You were signed out after 15 minutes of inactivity. Select OK to sign in again.';
+  const message=document.createElement('p');message.textContent='You were signed out after two hours of inactivity. Select OK to sign in again.';
   const ok=document.createElement('button');ok.type='button';ok.className='btn';ok.textContent='OK';ok.onclick=goToSignIn;
   dialog.append(heading,message,ok);document.body.append(dialog);
   dialog.addEventListener('cancel',event=>{event.preventDefault();goToSignIn();});
