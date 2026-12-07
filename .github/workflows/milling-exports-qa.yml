@@ -1,6 +1,7 @@
 name: Milling and Exports QA
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths-ignore:
