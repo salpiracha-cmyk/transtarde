@@ -342,7 +342,10 @@ function os_root_projection(array $u,array $root): ?array {
         foreach($documentFields as $field=>$icon)if($exports&&os_any($u,'Exports',[$icon,'print'])&&array_key_exists($field,$row))$clean[$field]=$row[$field];
         if($exports&&os_any($u,'Exports',['history']))foreach(['history','versions','documentActivity'] as $field)if(isset($row[$field]))$clean[$field]=$row[$field];
         if($exports&&isset($row['documentActivity'])&&!isset($clean['documentActivity']))$clean['documentActivity']=array_values(array_filter((array)$row['documentActivity'],static fn($r)=>is_array($r)&&os_any($u,'Exports',[os_activity_icon((string)($r['document']??'')),'print'])));
-        if($exports&&os_any($u,'Exports',['commercial','bl','coo','cover','print'])&&isset($row['bl'])&&!isset($clean['bl']))$clean['bl']=os_fields((array)$row['bl'],'consignee notify');
+        if($exports&&os_any($u,'Exports',['commercial','bl','coo','cover','print'])&&isset($row['bl'])&&!isset($clean['bl'])){
+            $fields=os_any($u,'Exports',['coo'])?'consignee notify additionalNotifyParties description blNo vessel voyage onBoardDate':'consignee notify';
+            $clean['bl']=os_fields((array)$row['bl'],$fields);
+        }
         if($exports&&os_any($u,'Exports',['print','active']))foreach(['completedAt','completedBy','completionSnapshot','documentParties','partySnapshot','companySnapshot','buyerSnapshot','notifySnapshot','next','reopenedAt','reopenReason'] as $f)if(array_key_exists($f,$row))$clean[$f]=$row[$f];
         if($exports)foreach(['uploadedDocuments','finalUploads'] as $field)if(isset($row[$field]))$clean[$field]=array_values(array_filter((array)$row[$field],static fn($doc)=>is_array($doc)&&os_any($u,'Exports',[ep_document_icon((string)($doc['finalDocument']['category']??$doc['type']??$doc['name']??'')),'print'])));
         if($mill||($exports&&os_any($u,'Exports',['loading','commercial','customs','print']))){

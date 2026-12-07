@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__) . '/auth_store.php';
+require_once __DIR__.'/export_permission_policy.php';
+require_once __DIR__.'/operations_scope.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
 
@@ -54,6 +56,55 @@ function customer_is_used(array $masterRow): bool {
 }
 function customer_rows(): array { $m=tt_list_masters();$rows=is_array($m['export_customers']??null)?$m['export_customers']:[];$out=[];foreach($rows as $row)$out[]=customer_row($row);usort($out,fn($a,$b)=>strcasecmp($a['name'],$b['name']));return$out; }
 
+function customer_register_bl_notifies(array $user,array $body): array {
+    if(!ep_can($user,'bl','Create')&&!ep_can($user,'bl','Edit')){
+        customer_respond(['ok'=>false,'error'=>'B/L Draft Create or Edit permission is required.'],403);
+    }
+    $shipmentId=customer_text($body['shipmentId']??'',120);
+    $ids=$body['partyIds']??null;
+    if($shipmentId===''||!is_array($ids)||!array_is_list($ids)||!$ids||array_filter($ids,static fn($id)=>!is_string($id)||$id==='')){
+        throw new InvalidArgumentException('Select saved notify parties from the B/L Draft.');
+    }
+    $wanted=array_fill_keys($ids,true);
+    $root=ep_operations_root();
+    $lot=ep_index((array)($root['shipments']??[]))[$shipmentId]??null;
+    if(!$lot||($lot['kind']??'')!=='lot'||!empty($lot['completed'])||!empty($lot['cancelled'])||empty($lot['bl']['draftSaved'])||!os_scope($user,$lot,$root,false)){
+        customer_respond(['ok'=>false,'error'=>'The saved B/L Draft is unavailable. Reopen the shipment and retry.'],404);
+    }
+    $parties=[];
+    foreach((array)($lot['bl']['additionalNotifyParties']??[]) as $party){
+        if(is_array($party)&&isset($wanted[$party['id']??''])&&empty($party['masterId']))$parties[$party['id']]=$party;
+    }
+    if(count($parties)!==count($wanted))throw new InvalidArgumentException('The saved notify parties changed. Reopen the B/L Draft before retrying.');
+    $masters=(array)(tt_list_masters()['export_customers']??[]);
+    $contains=static function(array $rows,string $name): bool {
+        $key=customer_identity($name);
+        foreach($rows as $row)if($key===customer_identity((string)($row['values'][0]??'')))return true;
+        return false;
+    };
+    $created=0;
+    foreach($parties as $party){
+        $name=customer_text($party['name']??'',220);$address=customer_text($party['address']??'',1200);
+        if(customer_identity($name)===''||$address==='')throw new InvalidArgumentException('Notify party name and address are required.');
+        if($contains($masters,$name))continue;
+        if(!tt_user_can_master($user,'export_customers','Create')){
+            customer_respond(['ok'=>false,'error'=>'Export Customer Master Create permission is required to register a new company.'],403);
+        }
+        $code=strtoupper(substr(preg_replace('/[^A-Za-z]/','',$name)?:'CUS',0,6).'-'.substr(hash('sha256',customer_identity($name)),0,8));
+        $country=customer_text($party['country']??'',180);$email=customer_text($party['email']??'',220);$phone=customer_text($party['phone']??'',120);
+        $values=[$name,$code,'Export Buyer; Notify Party',$address,$country,$email,$phone,'','KG','[]','Active','',$country!==''?'Yes':'No',$email!==''?'Yes':'No',$phone!==''?'Yes':'No','No','','','','','',''];
+        try{tt_create_master('export_customers',$values);}
+        catch(InvalidArgumentException $error){
+            $masters=(array)(tt_list_masters()['export_customers']??[]);
+            if($contains($masters,$name))continue; // Another request created this company first.
+            throw $error;
+        }
+        $masters[]=['values'=>$values];$created++;
+        tt_audit((int)$user['id'],(string)$user['username'],'Created B/L notify customer master '.$name);
+    }
+    return ['ok'=>true,'created'=>$created];
+}
+
 try{
     $user=tt_require_login();if(($user['role']??'')!=='Super Admin'&&!tt_user_can_open_module($user,'Exports'))customer_respond(['ok'=>false,'error'=>'Exports access required.'],403);
     if($_SERVER['REQUEST_METHOD']==='GET'){
@@ -64,9 +115,11 @@ try{
         customer_respond(['ok'=>true,'customers'=>$rows]);
     }
     if($_SERVER['REQUEST_METHOD']!=='POST')customer_respond(['ok'=>false,'error'=>'Method not allowed.'],405);
-    if(!customer_can_write($user))customer_respond(['ok'=>false,'error'=>'Create or Edit permission for Customers / Sales Contracts is required.'],403);
     $body=json_decode(file_get_contents('php://input')?:'{}',true);if(!is_array($body)||!tt_verify_csrf((string)($body['csrf']??'')))customer_respond(['ok'=>false,'error'=>'Your session expired. Refresh and try again.'],419);
-    $action=(string)($body['action']??'');$masters=tt_list_masters();$partyRows=is_array($masters['export_customers']??null)?$masters['export_customers']:[];
+    $action=(string)($body['action']??'');
+    if($action==='register_bl_notifies')customer_respond(customer_register_bl_notifies($user,$body));
+    if(!customer_can_write($user))customer_respond(['ok'=>false,'error'=>'Create or Edit permission for Customers / Sales Contracts is required.'],403);
+    $masters=tt_list_masters();$partyRows=is_array($masters['export_customers']??null)?$masters['export_customers']:[];
     if($action==='upsert'){
         $input=is_array($body['customer']??null)?$body['customer']:[];$mode=(string)($body['mode']??'edit');$mid=customer_text($input['masterId']??'',80);$name=customer_text($input['name']??'',220);$address=customer_text($input['address']??'',1200);
         if($name===''||$address==='')throw new InvalidArgumentException('Customer name and address are required.');

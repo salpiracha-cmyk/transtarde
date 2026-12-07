@@ -28,6 +28,7 @@ async function pdf(markup,fit,{pageSize,preview=false}={}){
  try{
   await withTimeout(document.fonts.ready,30000,'Document fonts did not finish loading. '+retry);
   await Promise.all([...root.querySelectorAll('img')].map(image=>withTimeout(image.decode(),30000,'A document image did not finish loading. '+retry)));
+  if(window.TT_PAGINATE_OCEAN_BL&&!window.TT_PAGINATE_OCEAN_BL(root))throw new Error('The B/L Draft has content that exceeds the page width or height.');
   if(fit&&!fit(root))throw new Error('This document does not fit on its pages. Review the content before saving.');
   const pages=[...root.querySelectorAll('.docPage')];if(!pages.length)throw new Error('No document pages were generated.');
   const output=new window.jspdf.jsPDF({unit:'mm',format:pageSize||'a4',compress:true});
