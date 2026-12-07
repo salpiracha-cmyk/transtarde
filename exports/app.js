@@ -2857,15 +2857,15 @@ function paginateOceanBl(root){
   }
   if(table){
    const rows=[...table.tBodies[0].rows],footer=table.tFoot,source=table.cloneNode(false);
-   const mount=()=>{const current=source.cloneNode(false);current.append(table.tHead.cloneNode(true));page.append(current);return current;};
-   let current=mount(),body=current.createTBody();
+   const appendContainerTable=()=>{const current=source.cloneNode(false);current.append(table.tHead.cloneNode(true));page.append(current);return current;};
+   let current=appendContainerTable(),body=current.createTBody();
    for(const [index,row] of rows.entries()){
     body.append(row);
     const last=index===rows.length-1;
     if(last&&footer)current.append(footer);
     if(!fits(page)){
      row.remove();if(last)footer?.remove();if(!body.rows.length)current.remove();
-     next();current=mount();body=current.createTBody();body.append(row);if(last&&footer)current.append(footer);
+     next();current=appendContainerTable();body=current.createTBody();body.append(row);if(last&&footer)current.append(footer);
      if(!fits(page))return false;
     }
    }
