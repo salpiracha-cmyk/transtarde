@@ -439,11 +439,11 @@ def run():
             phone.locator('#queueSaveBtn').evaluate('(button)=>button.click()');assert (data/'operations.json').read_bytes()==before_locked
             assert phone.locator('#qVehicle').input_value()=='QA-910' and phone.locator('#qBags').input_value()=='8'
             phone_context.unroute('**/api/session_activity.php',fail_session_read);phone.get_by_role('button',name='Retry session check',exact=True).click();phone.wait_for_function('window.TT_MILL_SESSION.ready()')
-            (app/'fixture-expire.php').write_text("<?php require __DIR__.'/auth_store.php';$_SESSION['last_activity_at']=time()-901;echo 'expired fixture';")
+            (app/'fixture-expire.php').write_text("<?php require __DIR__.'/auth_store.php';$_SESSION['last_activity_at']=time()-(TT_SESSION_IDLE_TIMEOUT+1);echo 'expired fixture';")
             assert phone_context.request.get(base+'/fixture-expire.php').status==200
-            # Phone timers are suspended: the very first key after fifteen minutes must
+            # Phone timers are suspended: the very first key after two hours must
             # lock entry and show the expiry popup BEFORE inserting that extra digit.
-            phone.evaluate('window.__fixtureClock=Date.now;Date.now=()=>window.__fixtureClock()+15*60*1000+1')
+            phone.evaluate('window.__fixtureClock=Date.now;Date.now=()=>window.__fixtureClock()+2*60*60*1000+1')
             phone.locator('#qBags').press('9')
             idle_popup=phone.get_by_role('dialog',name='Session expired')
             idle_popup.wait_for()

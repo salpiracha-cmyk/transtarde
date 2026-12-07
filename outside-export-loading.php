@@ -22,5 +22,5 @@ ob_start();
 <div class="toolbar"><label>Find by contract, lot, site or container<input type="search" id="oelSearch"></label><button type="button" id="oelRefresh">Refresh</button></div>
 <p id="oelStatus" role="status" aria-live="polite"></p><section id="oelWorkspace" class="outsideLoadingWorkspace"></section></main>
 <script>window.TT_OUTSIDE_LOADING=<?=json_encode($config,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script>
-<script src="/session-activity.js"></script><script src="/accounts/outside-export-loading.js"></script></body></html>
+<script src="/session-activity.js?v=20261207-idle-2h"></script><script src="/accounts/outside-export-loading.js"></script></body></html>
 <?php echo tt_version_local_assets((string)ob_get_clean(),'/'); ?>

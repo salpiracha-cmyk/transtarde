@@ -61,21 +61,21 @@ if(($cfg['action']??'')==='seed'){
         return json.loads(meta.read_text()), result.stdout
 
     for activity in ['0','1']:
-        last=int(time.time())-120
+        last=int(time.time())-1200
         seed, _ = run(action='seed', authenticated=True, last=last)
         meta, output = run(path='/api/session_activity.php', method='GET', sid=seed['sid'], activity=activity)
         result=json.loads(output)
         assert meta['status']==200 and meta['last']==last, 'Read-only session checks extended inactivity'
         assert set(result)=={'ok','idleTimeoutSeconds','idleRemainingSeconds'} and result['ok']
-        assert result['idleTimeoutSeconds']==900 and 760<=result['idleRemainingSeconds']<=780
+        assert result['idleTimeoutSeconds']==7200 and 5980<=result['idleRemainingSeconds']<=6000
         meta, _ = run(path='/api/session_activity.php',method='POST',sid=seed['sid'],csrf='wrong')
         assert meta['status']==403 and meta['last']==last
         meta, output = run(path='/api/session_activity.php',method='POST',sid=seed['sid'],csrf=seed['csrf'])
-        assert meta['status']==200 and meta['last']>=last+120 and json.loads(output)['ok']
-    seed, _ = run(action='seed',authenticated=True,last=int(time.time())-901)
+        assert meta['status']==200 and meta['last']>=last+1200 and json.loads(output)['ok']
+    seed, _ = run(action='seed',authenticated=True,last=int(time.time())-7201)
     meta, output = run(path='/api/session_activity.php',method='GET',sid=seed['sid'],activity='1')
     assert meta['status']==401 and meta['user'] is None and not json.loads(output)['ok']
-    print('PASS read-only session check never renews idle time, leaks no identity/token, rejects expiry; heartbeat retains CSRF and 15-minute limit')
+    print('PASS read-only session check never renews idle time, leaks no identity/token, rejects expiry; heartbeat retains CSRF and two-hour limit')
 
     seed, _ = run(action='seed', authenticated=True, flag=True)
     sid, csrf = seed['sid'], seed['csrf']

@@ -580,13 +580,8 @@
       body:JSON.stringify({action,entity:company,csrf:access.csrf,id:row.id,fingerprint:row.fingerprint})});
   }
 
-  function canCloseSodaDeliveries(company) {
-    const permissions=access.permissions;
-    if(access.super||permissions==='all')return true;
-    const scope=permissions?.['entity-'+company.toLowerCase()];
-    if(Object.keys(permissions||{}).some(key=>key.startsWith('entity-'))&&!scope?.includes('Edit'))return false;
-    const rights=Array.isArray(permissions)?permissions:Object.values(permissions||{}).flat();
-    return rights.some(right=>['Edit','Create','Approve'].includes(right));
+  function canCloseSodaDeliveries() {
+    return access.super || access.role === 'Director';
   }
 
   function sodaDeliveryStatement(statement) {
@@ -729,6 +724,11 @@
   }
 
   function sodaMode(id,items,value){return `<div class="tt-account-choices" role="radiogroup" aria-label="${id==='ttSdStage'?'Purchase type':'Purchase route'}">${items.map(([key,label])=>`<label><input type="radio" name="${id}Choice" value="${key}" data-soda-mode="${id}" ${key===value?'checked':''}>${esc(label)}</label>`).join('')}</div><select id="${id}" hidden data-master-ignore data-tt-native="1"><option value=""></option>${items.map(([key,label])=>`<option value="${key}" ${key===value?'selected':''}>${esc(label)}</option>`).join('')}</select>`;}
+  const sodaDeliveryClauses = [
+    '1) Kindly ensure delivery on and before delivery date',
+    '2) Double Trala with single or two containers will not be offloaded.'
+  ];
+
   function sodaForm(record = null) {
     const value = (key, fallback = '') => esc(record?.[key] ?? fallback);
     const credit = record ? String(record.paymentTermType || (Number(record.creditDays || 0) ? 'CREDIT' : 'CASH')).toUpperCase() : 'CREDIT';
@@ -774,12 +774,12 @@
         <label>PAYMENT TERM<select id="ttSdTerms"><option value="CASH"${credit==='CASH'?' selected':''}>Cash</option><option value="CREDIT"${credit==='CREDIT'?' selected':''}>Credit</option></select></label>
         <label id="ttSdCreditWrap"${credit==='CASH'?' hidden':''}>Credit Days<input id="ttSdCredit" inputmode="numeric" min="1" max="365" value="${value('creditDays', record ? '' : 30)}" ${credit==='CASH'?'disabled':''}></label>
         <label>Expected Arrival / Delivery Date<input id="ttSdDue" type="date" value="${value('arrivalDueDate', record?.deliveryDeadline || '')}" required></label>
-        <label class="wide">Terms / Conditions<input id="ttSdConditions" value="${value('terms')}"></label>
+        <label class="wide">Terms / Conditions<textarea id="ttSdConditions" rows="3">${value('terms')}</textarea></label>
         <label class="wide">Remarks<textarea id="ttSdRemarks">${value('remarks')}</textarea></label>
         ${record ? '<label class="wide">Reason for Amendment<textarea id="ttSdReason" placeholder="Required. This is stored with the old and new values in the audit log." required></textarea></label>' : ''}
       </div>
       <div class="tt-treatment"><strong>Accounting treatment before posting</strong><div class="tt-note">A SODA records the purchase commitment. The bill is posted separately.</div><div class="tt-note" id="ttSdPaymentHelp"></div><div class="tt-treatment-row"><span>Later</span><span>Approved arrival bill: Inventory / Purchase</span><b>Debit</b></div><div class="tt-treatment-row"><span>Later</span><span>Supplier Payable</span><b>Credit</b></div></div>
-      <div class="tt-form-actions"><button type="button" class="btn" id="ttSdReset">Cancel</button><button type="submit" class="btn green">${record ? 'Save Amendment' : 'Save Soda'}</button></div>
+      <div class="tt-form-actions"><button type="button" class="btn" id="ttSdReset">Cancel</button><button type="submit" class="btn green">${record ? 'Save Amendment' : 'Save &amp; Print'}</button></div>
     </form>`;
   }
 
@@ -787,6 +787,18 @@
     const form = q('#ttSodaForm', host);
     const createRequestKey = record ? '' : (crypto.randomUUID?.() || `soda-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     const terms=q('#ttSdTerms',form),days=q('#ttSdCredit',form),daysWrap=q('#ttSdCreditWrap',form),stageSelect=q('#ttSdStage',form),varietySelect=q('#ttSdVariety',form),productSelect=q('#ttSdProduct',form),route=q('#ttSdRoute',form),routeWrap=q('#ttSdRouteWrap',form),stock=q('#ttSdStock',form),stockWrap=q('#ttSdStockWrap',form),exMill=q('#ttSdExMill',form),exMillWrap=q('#ttSdExMillWrap',form),supplier=q('#ttSdSupplier',form);
+    const conditions = q('#ttSdConditions', form);
+    let usesDeliveryClauses = false;
+    const syncDeliveryClauses = () => {
+      if (record) return;
+      const location = (sodaData.locations || []).find(item => item.id === stock.value);
+      const useClauses = route.value === 'DELIVER_TO_STOCK' && !!location &&
+        (location.id === sodaData.defaults?.rawLocationId || location.type === 'Reprocessing Mill');
+      if (useClauses === usesDeliveryClauses) return;
+      const custom = conditions.value.split('\n').filter(line => !sodaDeliveryClauses.includes(line)).join('\n').trim();
+      conditions.value = useClauses ? [...sodaDeliveryClauses, custom].filter(Boolean).join('\n') : custom;
+      usesDeliveryClauses = useClauses;
+    };
     const buyingWrap=q('#ttSdBuyingWrap',form),buyingRows=q('#ttSdBuyingRows',form);
     const buyingTargets=sodaData.buyingForTargets||[];
     const buyingLabel=t=>`${t.kind==='EXPORT'?'Export sale':'Sale to exporter'} · ${t.reference} · ${t.customer||''} · ${t.product||''} · ${money(t.quantityKg/1000)} MT`;
@@ -803,12 +815,12 @@
     const refreshVarieties=(preferred='')=>{const names=[...new Set((sodaData.purchaseProducts||[]).filter(item=>item.productStage===stageSelect.value).map(item=>item.baseVariety))].sort((a,b)=>a.localeCompare(b));varietySelect.replaceChildren(...names.map(name=>new Option(name,name)));setSelect(varietySelect,names.find(name=>name.toLowerCase()===preferred.toLowerCase())||names.find(name=>name.toLowerCase()==='irri-6')||names[0]||'');refreshProducts();};
     const paymentState=()=>{const isCredit=terms.value==='CREDIT';daysWrap.hidden=!isCredit;days.disabled=!isCredit;days.required=isCredit;if(!isCredit)days.value='';q('#ttSdPaymentHelp',form).textContent=isCredit?`Payment becomes due on Arrival / Pohanch date + ${days.value||'agreed'} day(s).`:'Cash payment becomes due on Arrival / Pohanch date + 2 days.';};
     terms.onchange=()=>{if(terms.value==='CREDIT'&&!days.value)days.value='30';paymentState();};days.oninput=paymentState;paymentState();
-    const syncRoute=(initial=false)=>{const product=selectedProduct(),ready=product?.productStage==='READY'||product?.commodity==='CORN';buyingWrap.hidden=product?.productStage!=='READY';qa('input,select',buyingRows).forEach(input=>input.disabled=buyingWrap.hidden);buyingBalance();routeWrap.hidden=!ready;if(!ready){setSelect(route,'DELIVER_TO_STOCK');setSelect(exMill,'');stockWrap.hidden=false;exMillWrap.hidden=true;if(!record&&!stock.value)setSelect(stock,sodaData.defaults?.rawLocationId||'');}else{if(!initial){setSelect(route,'');setSelect(stock,'');setSelect(exMill,'');locationTouched=false;}stockWrap.hidden=route.value!=='DELIVER_TO_STOCK';exMillWrap.hidden=route.value!=='EX_MILL';}const ex=ready&&route.value==='EX_MILL',target=q('#ttSdTarget',form),min=q('#ttSdMin',form),max=q('#ttSdMax',form);q('#ttSdTargetWrap',form).hidden=!ex;q('#ttSdMinWrap',form).hidden=ex;q('#ttSdMaxWrap',form).hidden=ex;q('#ttSdTrucksLabel',form).textContent=ex?'Truck / Containers':'Expected Trucks';q('#ttSdRouteHelp',form).textContent=ex?(product?.commodity==='CORN'?'Saved container net weights post the provisional liability. Accounts verifies Corn KAT when billing.':'No Pohanch or KAT. Each saved container weighbridge weight posts the purchase liability.'):'Delivery to our location uses arrival Pohanch and the approved KAT profile.';if(ex&&!target.value)target.value=max.value||min.value;if(!ex&&target.value&&!min.value){min.value=target.value;max.value=target.value;}supplier.required=ex;const moistureWrap=q('#ttSdFreeMoistureWrap',form);moistureWrap.hidden=product?.commodity!=='RICE'||route.value!=='DELIVER_TO_STOCK';q('#ttSdFreeMoisture',form).disabled=moistureWrap.hidden;};
+    const syncRoute=(initial=false)=>{const product=selectedProduct(),ready=product?.productStage==='READY'||product?.commodity==='CORN';buyingWrap.hidden=product?.productStage!=='READY';qa('input,select',buyingRows).forEach(input=>input.disabled=buyingWrap.hidden);buyingBalance();routeWrap.hidden=!ready;if(!ready){setSelect(route,'DELIVER_TO_STOCK');setSelect(exMill,'');stockWrap.hidden=false;exMillWrap.hidden=true;if(!record&&!stock.value)setSelect(stock,sodaData.defaults?.rawLocationId||'');}else{if(!initial){setSelect(route,'');setSelect(stock,'');setSelect(exMill,'');locationTouched=false;}stockWrap.hidden=route.value!=='DELIVER_TO_STOCK';exMillWrap.hidden=route.value!=='EX_MILL';}const ex=ready&&route.value==='EX_MILL',target=q('#ttSdTarget',form),min=q('#ttSdMin',form),max=q('#ttSdMax',form);q('#ttSdTargetWrap',form).hidden=!ex;q('#ttSdMinWrap',form).hidden=ex;q('#ttSdMaxWrap',form).hidden=ex;q('#ttSdTrucksLabel',form).textContent=ex?'Truck / Containers':'Expected Trucks';q('#ttSdRouteHelp',form).textContent=ex?(product?.commodity==='CORN'?'Saved container net weights post the provisional liability. Accounts verifies Corn KAT when billing.':'No Pohanch or KAT. Each saved container weighbridge weight posts the purchase liability.'):'Delivery to our location uses arrival Pohanch and the approved KAT profile.';if(ex&&!target.value)target.value=max.value||min.value;if(!ex&&target.value&&!min.value){min.value=target.value;max.value=target.value;}supplier.required=ex;const moistureWrap=q('#ttSdFreeMoistureWrap',form);moistureWrap.hidden=product?.commodity!=='RICE'||route.value!=='DELIVER_TO_STOCK';q('#ttSdFreeMoisture',form).disabled=moistureWrap.hidden;syncDeliveryClauses();};
     productSelect.onchange=()=>syncRoute(false);
     stageSelect.onchange=()=>refreshVarieties(varietySelect.value);
     varietySelect.onchange=()=>refreshProducts();
     route.onchange=()=>{setSelect(stock,'');setSelect(exMill,'');locationTouched=false;syncRoute(true);if(route.value==='EX_MILL')suggestSupplierMill();};
-    stock.onchange=()=>{locationTouched=true;};exMill.onchange=()=>{locationTouched=true;};
+    stock.onchange=()=>{locationTouched=true;syncDeliveryClauses();};exMill.onchange=()=>{locationTouched=true;};
     const suggestSupplierMill=()=>{if(route.value!=='EX_MILL'||locationTouched)return;const row=(sodaData.suppliers||[]).find(item=>item.id===supplier.value);if(row?.linkedExternalMillId&&[...exMill.options].some(option=>option.value===row.linkedExternalMillId)){setSelect(exMill,row.linkedExternalMillId);locationTouched=false;}};
     supplier.onchange=suggestSupplierMill;
     // Entry offers authorised Add inside its dropdown. Full maintenance stays in Master Records.
@@ -838,6 +850,7 @@
     q('#ttSdReset', form).onclick = () => record ? renderSodaSearch(host) : q('.tt-window-close', host).click();
     form.onsubmit = async event => {
       event.preventDefault();
+      syncDeliveryClauses();
       const payload = {
         action: record ? 'amend' : 'create', id:record?.id || '', requestKey:createRequestKey, csrf:access.csrf, entity:entity(),
         sodaDate:q('#ttSdDate', form).value,purchaseProductId:productSelect.value,
@@ -845,16 +858,24 @@
         expectedTrucks:q('#ttSdTrucks', form).value.trim(), qtyFromMT:route.value==='EX_MILL'?q('#ttSdTarget',form).value.trim():q('#ttSdMin', form).value.trim(), qtyToMT:route.value==='EX_MILL'?q('#ttSdTarget',form).value.trim():q('#ttSdMax', form).value.trim(),
         freeMoisturePct:q('#ttSdFreeMoisture',form).disabled?null:q('#ttSdFreeMoisture',form).value,rate:q('#ttSdRate', form).value.trim(), rateUnit:q('#ttSdUnit', form).value, paymentTermType:terms.value, creditDays:days.value.trim(), arrivalDueDate:q('#ttSdDue', form).value,
         buyingForAllocations:buyingWrap.hidden?[]:qa('[data-buying-row]',buyingRows).map(row=>({targetId:q('[data-buying-target]',row).value,quantityKg:Number(q('[data-buying-kg]',row).value)*1000})),
-        terms:q('#ttSdConditions', form).value.trim(), remarks:q('#ttSdRemarks', form).value.trim(), reason:q('#ttSdReason', form)?.value.trim() || ''
+        terms:conditions.value.trim(), remarks:q('#ttSdRemarks', form).value.trim(), reason:q('#ttSdReason', form)?.value.trim() || ''
       };
       const button = q('[type="submit"]', form); button.disabled = true;
+      let result;
       try {
-        const result = await json(api, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        result = await json(api, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        if (host.hidden || !form.isConnected || payload.entity !== entity()) return;
         if(result.duplicate)await loadSodas();
         else sodaData = {...sodaData,...result};
-        alert(record ? `Soda ${record.sodaNo} amended. The change and reason were added to its audit history.` : `Soda ${result.created?.sodaNo || 'number'} saved. No ledger entry was posted.`);
-        if (record) renderSodaSearch(host); else renderSodaNew(host);
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { alert(error.message); button.disabled = false; return; }
+      if (host.hidden || !form.isConnected || payload.entity !== entity()) return;
+      if (record) {
+        alert(`Soda ${record.sodaNo} amended. The change and reason were added to its audit history.`);
+        renderSodaSearch(host);
+      } else {
+        renderSodaNew(host);
+        if (result.created?.id) printSoda(result.created);
+      }
     };
   }
 
@@ -880,11 +901,12 @@
     const price = rate != null && rate !== '' ? `PKR ${money(rate)} / ${basis}` : '—';
     return `<td>${esc(sodaDate(row.sodaDate))}</td><td><b>${esc(row.sodaNo)}</b></td><td>${party}</td><td>${esc(price)}</td><td>${esc(row.displayName||row.variety||row.commodity)}</td><td>${sodaQuantity(min,max||null,row.expectedTrucks)}</td><td>${sodaQuantity(received,received,byTruck?row.deliveryUnitsReceived:null)}</td><td>${sodaQuantity(row.deliveryBalanceMinKg,row.deliveryBalanceMaxKg,byTruck?row.deliveryBalanceUnits:null)}</td><td>${esc(sodaStatus(row))}</td>`;
   }
-  function sodaSummaryTable() {
-    return `<div class="tableWrap"><table class="tt-soda-table"><thead><tr>${[...sodaColumns,'Print'].map(label=>`<th>${label}</th>`).join('')}</tr></thead><tbody data-soda-results></tbody></table></div>`;
+  function sodaSummaryTable(interactive = false) {
+    return `<div class="tableWrap"><table class="tt-soda-table"><thead><tr>${[...sodaColumns,interactive && canCloseSodaDeliveries() ? 'Actions' : 'Print'].map(label=>`<th>${label}</th>`).join('')}</tr></thead><tbody data-soda-results></tbody></table></div>`;
   }
   function renderSodaSummaryRows(results, rows, interactive=false) {
-    results.innerHTML=rows.length?rows.map(row=>`<tr${interactive?` tabindex="0" data-soda-view="${esc(row.id)}" aria-label="Open SODA ${esc(row.sodaNo)}"`:''}>${sodaSummaryCells(row)}<td><button type="button" data-soda-print="${esc(row.id)}" aria-label="Print SODA ${esc(row.sodaNo)}" title="Print Contract">⎙</button></td></tr>`).join(''):`<tr><td colspan="${sodaColumns.length + 1}">No matching SODAs.</td></tr>`;
+    const canClose = interactive && canCloseSodaDeliveries();
+    results.innerHTML=rows.length?rows.map(row=>`<tr${interactive?` tabindex="0" data-soda-view="${esc(row.id)}" aria-label="Open SODA ${esc(row.sodaNo)}"`:''}>${sodaSummaryCells(row)}<td><div class="tt-soda-row-actions"><button type="button" data-soda-print="${esc(row.id)}" aria-label="Print SODA ${esc(row.sodaNo)}" title="Print Contract">⎙</button>${canClose && row.readyRoute !== 'EX_MILL' && !['SODA COMPLETE AND CLOSED','Completed','Short Closed','Cancelled'].includes(sodaStatus(row)) ? `<button type="button" data-soda-close aria-label="Close SODA ${esc(row.sodaNo)}" title="Close SODA">✓</button>` : ''}</div></td></tr>`).join(''):`<tr><td colspan="${sodaColumns.length + 1}">No matching SODAs.</td></tr>`;
   }
   function recentSodaCutoff() {
     const [year,month,day]=today().split('-').map(Number);
@@ -932,14 +954,15 @@
     const body=q('.tt-window-body',host);
     qa('[data-soda-print]',body).forEach(button=>button.onclick=event=>{event.stopPropagation();const row=sodaData.sodas.find(item=>item.id===button.dataset.sodaPrint);if(row)printSoda(row);});
     qa('[data-soda-view]',body).forEach(element=>{
-      const open=()=>{
+      const open=(showDelivery = false)=>{
         const record=sodaData.sodas.find(row=>row.id===element.dataset.sodaView);if(!record)return;
         activeSoda=record;
         // Detach, rather than recreate, the originating form: unfinished values and listeners survive.
         const scroll=body.scrollTop;
         const windowScroll=q('.tt-window',host)?.scrollTop||0;
         const saved=document.createDocumentFragment();while(body.firstChild)saved.appendChild(body.firstChild);
-        const restore=()=>{body.replaceChildren(saved);body.scrollTop=scroll;if(q('.tt-window',host))q('.tt-window',host).scrollTop=windowScroll;};
+        let closed = false;
+        const restore=()=>{body.replaceChildren(saved);if(closed)back();body.scrollTop=scroll;if(q('.tt-window',host))q('.tt-window',host).scrollTop=windowScroll;};
         const details=()=>{
           body.innerHTML=`<div class="tt-modebar"><button data-back-soda>← SODAs</button><button type="button" data-pencil-soda aria-label="Edit SODA ${esc(record.sodaNo)}" title="Edit SODA" style="background:#e5a126;flex:0 0 38px;padding:8px">✎</button><button type="button" data-print-contract style="background:#22624c;color:white">Print Contract</button><button type="button" data-delivery-statement>Delivery statement</button>${access.super?'<button type="button" data-delete-soda style="color:#a22">Delete unused SODA</button>':''}</div><div class="tt-record-card"><h3>SODA ${esc(record.sodaNo)} · ${esc(sodaStatus(record))}</h3><dl class="tt-soda-details">${sodaFields(record).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl><h4>Buying for · internal only</h4><p>${record.productStage==='RAW'&&(record.commodity||'RICE')==='RICE'?'Automatic FIFO':(record.buyingForAllocations||[]).map(a=>`${esc((sodaData.buyingForTargets||[]).find(t=>t.id===a.targetId)?.reference||a.targetId)}: ${money(a.quantityKg/1000)} MT`).join(' · ')||'General stock'}</p><h4>Completion checks</h4><p>Received / lifted: ${money(Number(record.receivedKg||0)/1000)} MT · Billed: PKR ${money(record.billedAmount)} · Settled: PKR ${money(record.paidAmount)} · Outstanding: PKR ${money(record.payableOutstanding)}</p><p>${esc((record.completionBlockers||[]).join(' · ')||sodaStatus(record))}</p>${record.receipts?.length?`<details><summary>Linked receipts / liftings (${record.receipts.length})</summary>${record.receipts.map(item=>`<p>${esc(sodaDate(item.date))} · ${esc(item.truck||item.id||'')} · ${money(item.kg)} kg · ${esc(item.billId||'Bill pending')}</p>`).join('')}</details>`:''}${record.audit?.length?`<details><summary>Amendment history</summary>${record.audit.map(item=>`<details><summary>${esc(sodaDate(item.at))} · ${esc(item.by)} · ${esc(item.reason)}</summary>${Object.entries(item.changes||{}).map(([field,change])=>`<p><b>${esc(field)}</b>: ${esc(typeof change.from==='object'?JSON.stringify(change.from):change.from)} → ${esc(typeof change.to==='object'?JSON.stringify(change.to):change.to)}</p>`).join('')}</details>`).join('')}</details>`:''}</div>`;
           q('[data-back-soda]',body).onclick=restore;
@@ -951,18 +974,29 @@
               const {statement}=await json(api+'?'+new URLSearchParams({entity:company,action:'delivery_statement',id:record.id}));
               if(company!==entity()||!button.isConnected)return;
               body.innerHTML='<div class="tt-modebar"><button type="button" data-delivery-back>← SODA details</button></div><h3>Warehouse delivery statement</h3>'+sodaDeliveryStatement(statement)+
-                (statement.canClose&&canCloseSodaDeliveries(company)?'<button type="button" class="btn green" data-close-delivery>Close SODA deliveries</button>':'')+'<p data-delivery-error role="alert"></p>';
+                (statement.canClose && canCloseSodaDeliveries()
+                  ? '<form class="tt-form" data-close-delivery><label>Reason for closing<textarea name="reason" required></textarea></label><button type="submit" class="btn green">Close SODA deliveries</button><p data-delivery-error role="alert"></p></form>'
+                  : showDelivery ? '<p role="status">This SODA is outside the delivery closing criteria or is already closed.</p>' : '');
               q('[data-delivery-back]',body).onclick=details;
-              const close=q('[data-close-delivery]',body);
-              if(close)close.onclick=async()=>{
-                if(company!==entity()||!confirm('Close deliveries for SODA '+record.sodaNo+'?'))return;
-                close.disabled=true;
+              body.scrollTop=0;
+              const closeForm=q('[data-close-delivery]',body);
+              if(!closeForm)return;
+              if(showDelivery)closeForm.elements.reason.focus();
+              closeForm.onsubmit=async event=>{
+                event.preventDefault();
+                if(company!==entity())return;
+                const reason=closeForm.elements.reason.value.trim();
+                const errorMessage=q('[data-delivery-error]',closeForm);
+                if(!reason){errorMessage.textContent='Enter a reason for closing the SODA.';return;}
+                const submit=q('[type="submit"]',closeForm);
+                submit.disabled=true;
                 try{
-                  const result=await json(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'close_delivery',csrf:access.csrf,entity:company,id:record.id})});
+                  const result=await json(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'close_delivery',csrf:access.csrf,entity:company,id:record.id,reason})});
                   Object.assign(record,(result.sodas||[]).find(row=>row.id===record.id)||{});
-                  details();
-                  await loadDashboardSummary();
-                }catch(error){q('[data-delivery-error]',body).textContent=error.message;close.disabled=false;}
+                  closed=true;
+                  if(company===entity()&&closeForm.isConnected)details();
+                  if(company===entity())loadDashboardSummary();
+                }catch(error){errorMessage.textContent=error.message;submit.disabled=false;}
               };
             }catch(error){alert(error.message);}
             finally{button.disabled=false;}
@@ -976,26 +1010,29 @@
           body.scrollTop=0;
           window.TT_FORM_VIEWPORT?.open(host);
         };details();
+        if(showDelivery)q('[data-delivery-statement]',body).click();
       };
-      element.onclick=open;element.onkeydown=event=>{if(event.target===element&&['Enter',' '].includes(event.key)){event.preventDefault();open();}};
+      const close=q('[data-soda-close]',element);
+      if(close)close.onclick=event=>{event.stopPropagation();open(true);};
+      element.onclick=()=>open();element.onkeydown=event=>{if(event.target===element&&['Enter',' '].includes(event.key)){event.preventDefault();open();}};
     });
   }
 
   function sodaPresentationStyle() {
-    if(!q('#ttSodaPresentationStyle')){const style=document.createElement('style');style.id='ttSodaPresentationStyle';style.textContent='.tt-soda-table{table-layout:fixed;width:100%;min-width:0!important}.tt-soda-table th,.tt-soda-table td{white-space:normal!important;overflow-wrap:anywhere;padding:7px!important}.tt-soda-table tr[data-soda-view]{cursor:pointer}.tt-soda-table tr[data-soda-view]:hover,.tt-soda-table tr[data-soda-view]:focus{background:#edf5f1;outline:2px solid #8cae9e}.tt-soda-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tt-soda-toolbar input{flex:1;min-width:180px}.tt-soda-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.tt-soda-details dt{font-weight:bold}.tt-soda-details dd{margin:3px 0;white-space:pre-wrap}.tt-soda-print-filters{display:flex;gap:12px;flex-wrap:wrap;padding:12px 0}.tt-soda-print-filters label{display:grid;gap:5px}.tt-soda-print-filters select{max-width:240px}';document.head.appendChild(style);}
+    if(!q('#ttSodaPresentationStyle')){const style=document.createElement('style');style.id='ttSodaPresentationStyle';style.textContent='.tt-soda-table{table-layout:fixed;width:100%;min-width:0!important}.tt-soda-table th,.tt-soda-table td{white-space:normal!important;overflow-wrap:anywhere;padding:7px!important}.tt-soda-row-actions{display:flex;justify-content:center;gap:4px;flex-wrap:wrap}.tt-soda-table tr[data-soda-view]{cursor:pointer}.tt-soda-table tr[data-soda-view]:hover,.tt-soda-table tr[data-soda-view]:focus{background:#edf5f1;outline:2px solid #8cae9e}.tt-soda-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tt-soda-toolbar input{flex:1;min-width:180px}.tt-soda-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.tt-soda-details dt{font-weight:bold}.tt-soda-details dd{margin:3px 0;white-space:pre-wrap}.tt-soda-print-filters{display:flex;gap:12px;flex-wrap:wrap;padding:12px 0}.tt-soda-print-filters label{display:grid;gap:5px}.tt-soda-print-filters select{max-width:240px}';document.head.appendChild(style);}
   }
 
   function renderSodaNew(host, term = '') {
     const body=q('.tt-window-body',host);
     sodaPresentationStyle();
-    body.innerHTML=`<div class="tt-modebar"><button class="active" data-soda-new>New SODA</button></div>${sodaForm()}<section class="tt-records"><h3>Recent SODAs</h3><div class="tt-soda-toolbar"><input id="ttSodaSearch" data-master-ignore aria-label="Search recent SODAs" placeholder="Search SODA, broker, supplier, product or date" value="${esc(term)}"><button type="button" data-print-sodas style="background:#22624c;color:white">Print SODAs</button></div><form class="tt-soda-print-filters" hidden><label>From date<input name="from" type="date" required value="${today()}"></label><label>To date<input name="to" type="date" required value="${today()}"></label><label>Broker<select name="broker"><option value="">All brokers</option>${[...new Set(sodaData.sodas.map(row=>row.broker).filter(Boolean))].sort().map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select></label><label>Format<select name="format"><option value="summary">Summary Register</option><option value="contracts">Individual Contracts</option></select></label><button type="submit">Print</button><p data-print-error role="alert"></p></form>${sodaSummaryTable()}</section>`;
+    body.innerHTML=`<div class="tt-modebar"><button class="active" data-soda-new>New SODA</button></div>${sodaForm()}<section class="tt-records"><h3>Recent SODAs</h3><div class="tt-soda-toolbar"><input id="ttSodaSearch" data-master-ignore aria-label="Search recent SODAs" placeholder="Search SODA, broker, supplier, product or date" value="${esc(term)}"><button type="button" data-print-sodas style="background:#22624c;color:white">Print SODAs</button></div><form class="tt-soda-print-filters" hidden><label>From date<input name="from" type="date" required value="${today()}"></label><label>To date<input name="to" type="date" required value="${today()}"></label><label>Broker<select name="broker"><option value="">All brokers</option>${[...new Set(sodaData.sodas.map(row=>row.broker).filter(Boolean))].sort().map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select></label><label>Format<select name="format"><option value="summary">Summary Register</option><option value="contracts">Individual Contracts</option></select></label><button type="submit">Print</button><p data-print-error role="alert"></p></form>${sodaSummaryTable(true)}</section>`;
     const results=q('[data-soda-results]',body);
     const cutoff=recentSodaCutoff();
     const filter=()=>{
       const needle=q('#ttSodaSearch',body).value.trim().toLowerCase();
       const rows=sodaData.sodas.filter(row=>row.sodaDate>=cutoff&&(!needle||[row.sodaNo,row.broker,row.party,row.commodity,row.variety,row.displayName,row.location,sodaStatus(row),row.sodaDate,sodaDate(row.sodaDate)].some(value=>String(value||'').toLowerCase().includes(needle))));
       renderSodaSummaryRows(results,rows,true);
-      bindSodaRows(host,()=>renderSodaNew(host,needle));
+      bindSodaRows(host,filter);
     };
     q('#ttSodaSearch',body).oninput=filter;
     q('[data-soda-new]',body).onclick=()=>{q('#ttSodaForm',body).scrollIntoView({block:'start'});q('#ttSdDate',body).focus();};

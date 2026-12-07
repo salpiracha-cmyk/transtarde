@@ -64,7 +64,7 @@ $config['gramsPerTola']=AZ_GRAMS_PER_TOLA;
     <section id="azLedger" hidden></section>
 </main>
 <script>window.TT_ANNUAL_ZAKAT=<?=json_encode($config,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script>
-<script src="/session-activity.js"></script><script src="/brand-theme.js"></script><script src="/document-filenames.js"></script>
+<script src="/session-activity.js?v=20261207-idle-2h"></script><script src="/brand-theme.js"></script><script src="/document-filenames.js"></script>
 <script src="annual-zakat.js"></script>
 </body>
 </html>

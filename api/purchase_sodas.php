@@ -371,6 +371,8 @@ try {
         ps_out(['ok'=>true,'partyId'=>(string)($row['id']??'')]+ps_metadata($user));
     }
     if($action==='delete'&&($user['role']??'')!=='Super Admin')ps_out(['ok'=>false,'error'=>'Only Super Admin can permanently delete an unused Soda.'],403);
+    $closing = $action === 'close_delivery' || ($action === 'set_status' && in_array($body['status'] ?? '', ['Completed','Short Closed'], true));
+    if ($closing && !in_array($user['role'] ?? '', ['Director','Super Admin'], true)) ps_out(['ok'=>false,'error'=>'Only a Director or Super Admin can close a SODA.'],403);
     if ($action !== 'amend' && !ps_can_write($user)) ps_out(['ok'=>false, 'error'=>'Accounts Create or Edit permission required.'], 403);
     $entity = strtoupper(trim((string)($body['entity'] ?? 'TTI')));
     if (!in_array($entity, ['TTI','BRM'], true)) ps_out(['ok'=>false, 'error'=>'Invalid legal entity.'], 422);
@@ -378,6 +380,8 @@ try {
     $buyingOps=!empty($body['buyingForAllocations'])?br_operations():null;
     $deliverySlips=[];
     if($action==='close_delivery'){
+        $closeReason=trim((string)($body['reason']??''));
+        if($closeReason==='')ps_out(['ok'=>false,'error'=>'Reason for closing the SODA is required.'],422);
         require_once __DIR__.'/accounts_reviews_core.php';
         $deliverySlips=ar_issued_pohanches($entity);
     }
@@ -432,7 +436,7 @@ try {
             if(empty($delivery['canClose']))ps_out(['ok'=>false,'error'=>'The saved deliveries are outside the SODA closing range. Refresh the delivery statement.'],409);
             $status=$delivery['shortKg']>.001?'Short Closed':'Completed';
             $at=gmdate('c');$by=ps_user_name($user);
-            $old['audit'][]=['at'=>$at,'by'=>$by,'reason'=>'Delivery closed from the saved SODA statement','changes'=>['status'=>['from'=>$old['status']??'Open','to'=>$status]],'delivery'=>array_diff_key($delivery,['deliveries'=>true])];
+            $old['audit'][]=['at'=>$at,'by'=>$by,'reason'=>$closeReason,'changes'=>['status'=>['from'=>$old['status']??'Open','to'=>$status]],'delivery'=>array_diff_key($delivery,['deliveries'=>true])];
             $store['purchaseSodas'][$id]=array_replace($old,['status'=>$status,'manualStatus'=>$status,'statusChangedAt'=>$at,'statusChangedBy'=>$by]);
         } elseif ($action === 'set_status') {
             $id = trim((string)($body['id'] ?? '')); $status = (string)($body['status'] ?? ''); $reason = trim((string)($body['reason'] ?? ''));

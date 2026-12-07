@@ -204,7 +204,7 @@ ob_start();
 </form>
 </details>
 </main>
-<script src="/session-activity.js"></script>
+<script src="/session-activity.js?v=20261207-idle-2h"></script>
 </body>
 </html>
 <?php echo tt_version_local_assets((string)ob_get_clean(),'/');
