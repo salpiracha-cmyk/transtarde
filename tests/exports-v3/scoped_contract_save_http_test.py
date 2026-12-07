@@ -22,10 +22,11 @@ define('TT_DATA_DIR', __DIR__.'/data');
 function tt_require_login(){
     if(in_array($_GET['actor']??'',['mill','other-mill'],true))return ['role'=>'Staff','id'=>11,'location'=>$_GET['actor']==='mill'?'TTI Rice Mills':'BRM Rice Mills','permissions'=>['Mill'=>['export'=>['View','Edit']]]];
     if(($_GET['actor']??'')==='operator')return ['role'=>'Exports','id'=>9,'full_name'=>'Fixture Operator','permissions'=>['Exports'=>['View','Create','Edit']]];
-    if(in_array($_GET['actor']??'',['staff','bl','documents'],true)){
+    if(in_array($_GET['actor']??'',['staff','bl','documents','coo'],true)){
         $permissions=['bags'=>['View','Create','Edit']];
         if($_GET['actor']==='bl')$permissions+=['bl'=>['View','Create','Edit'],'customs'=>['View','Create','Edit']];
         if($_GET['actor']==='documents')$permissions=['commercial'=>['View','Create','Edit'],'cover'=>['View','Create','Edit'],'tg'=>['View','Create','Edit']];
+        if($_GET['actor']==='coo')$permissions=['coo'=>['View','Edit']];
         return ['role'=>'Staff','id'=>8,'full_name'=>'Fixture Exports Staff','permissions'=>['Exports'=>$permissions]];
     }
     return ['role'=>'Super Admin','id'=>7,'full_name'=>'Fixture Owner'];
@@ -33,10 +34,15 @@ function tt_require_login(){
 function tt_verify_csrf($v){return $v==='fixture';}
 function tt_ensure_data_dir(){}
 function tt_release_read_session(){}
-function tt_list_masters(){return [];}
+function tt_list_masters(){return is_file(TT_DATA_DIR.'/masters.json')?json_decode(file_get_contents(TT_DATA_DIR.'/masters.json'),true):[];}
+function tt_create_master($type,$values){
+    $masters=tt_list_masters();$id='fixture-'.(count($masters[$type]??[])+1);
+    $masters[$type][]=['id'=>$id,'values'=>$values];file_put_contents(TT_DATA_DIR.'/masters.json',json_encode($masters));return $id;
+}
+function tt_audit(...$args){}
 function tt_user_business_entity($u,$e,$a){return $u['role']!=='Staff'||$e==='TTI';}
 function tt_user_can_module_action($u,$m,$i,$a){return $u['role']==='Super Admin'||($m==='Exports'&&$u['role']==='Exports')||in_array($a,$u['permissions'][$m][$i]??[],true);}
-function tt_user_can_master($u,$i,$a){return false;}
+function tt_user_can_master($u,$i,$a){return $u['role']==='Super Admin';}
 function tt_user_can_open_module($u,$m){return true;}
 """)
     (app / 'data').mkdir()
@@ -63,6 +69,15 @@ function tt_user_can_open_module($u,$m){return true;}
                 return response.status, json.load(response)
         except HTTPError as error:
             return error.code, json.load(error)
+
+    def register_notify(lot_id, party_ids, actor=''):
+        endpoint=f'http://127.0.0.1:{port}/api/export_customers.php?actor={actor}'
+        data=json.dumps(dict(csrf='fixture',action='register_bl_notifies',shipmentId=lot_id,partyIds=party_ids)).encode()
+        try:
+            with urlopen(Request(endpoint,data=data,headers={'Content-Type':'application/json'}),timeout=20) as response:
+                return response.status,json.load(response)
+        except HTTPError as error:
+            return error.code,json.load(error)
 
     try:
         for _ in range(80):
@@ -134,6 +149,30 @@ function tt_user_can_open_module($u,$m){return true;}
         assert send(10,changes,identity)[0]==403
         persisted=json.loads(json.loads(source.read_text())['values'][KEY])
         assert persisted==committed
+        existing={'id':'master-1','values':['Existing Company','EXIST','Export Buyer','Original Address']}
+        masters=app/'data'/'masters.json'
+        masters.write_text(json.dumps({'export_customers':[existing]}))
+        notify_parties=[{'id':'np-existing','name':'EXISTING COMPANY','address':'Shipment-specific address','masterId':''},
+                        {'id':'np-new','name':'Blue Port Handling','address':'Berth 4\nHarbour Road','email':'notify@example.com','masterId':''}]
+        notify_fixture={'contracts':[old], 'shipments':[
+            {'id':'NOTIFY-LOT','kind':'lot','contractRef':'OLD/001','seller':'TTI','bl':{'draftSaved':True,'additionalNotifyParties':notify_parties}},
+            {'id':'OTHER-LOT','kind':'lot','contractRef':'OLD/001','seller':'BRM','bl':{'draftSaved':True,'additionalNotifyParties':notify_parties}},
+            {'id':'CLOSED-LOT','kind':'lot','contractRef':'OLD/001','seller':'TTI','completed':True,'bl':{'draftSaved':True,'additionalNotifyParties':notify_parties}}]}
+        source.write_text(json.dumps({'revision':11,'values':{KEY:json.dumps(notify_fixture)},'meta':{KEY:{'version':11}}}))
+        with urlopen(url+'&actor=coo',timeout=20) as response:
+            projected=json.loads(json.load(response)['values'][KEY])
+        assert projected['shipments'][0]['bl']['additionalNotifyParties']==notify_parties
+        assert register_notify('NOTIFY-LOT',['np-new'],'coo')[0]==403
+        assert register_notify('NOTIFY-LOT',['np-new'],'bl')[0]==403
+        assert register_notify('OTHER-LOT',['np-new'],'bl')[0]==404
+        assert register_notify('CLOSED-LOT',['np-new'])[0]==404
+        assert register_notify('NOTIFY-LOT',['missing'])[0]==422
+        assert register_notify('NOTIFY-LOT',['np-existing','np-new'])==(200,{'ok':True,'created':1})
+        assert register_notify('NOTIFY-LOT',['np-existing','np-new'])==(200,{'ok':True,'created':0})
+        registered=json.loads(masters.read_text())['export_customers']
+        assert registered[0]==existing and registered[1]['values'][3]=='Berth 4\nHarbour Road'
+        assert json.loads(json.loads(source.read_text())['values'][KEY])==notify_fixture
+        masters.unlink()
         # The real restricted Exports path sees one company, with hidden PO rows from another.
         def mill_line(ref, po, index, **extra):
             return {'contractRef':ref,'poNo':po,'line':index,'supplier':'Test Supplier',**extra}
