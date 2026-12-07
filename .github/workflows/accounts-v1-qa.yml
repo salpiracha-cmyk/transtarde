@@ -168,6 +168,7 @@ jobs:
           php tests/accounts-v1/fi_credit_advice_link_test.php
           php tests/accounts-v1/business_reports_test.php
           php tests/accounts-v1/arp_fellow_completion_test.php
+          php tests/accounts-v1/export_receipt_projection_test.php
           python3 tests/accounts-v1/fi_credit_advice_http_test.py
           php tests/accounts-v1/tg_receipt_mirror_test.php
           python3 tests/accounts-v1/tg_customer_receipts_http_test.py
