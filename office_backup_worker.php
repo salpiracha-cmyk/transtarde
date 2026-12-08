@@ -48,9 +48,9 @@ function tt_office_worker_tick(string $password, int $seconds = 40): bool {
                 while (($m['state'] ?? '') === 'preparing' && microtime(true) < $deadline) {
                     // A report already in progress gets this time slice. The next
                     // worker tick resumes from the saved cursor.
-                    $capacity = tt_report_workload_lock();
-                    if (!$capacity) return true;
                     $stage = (string)($m['stage'] ?? '');
+                    $capacity = tt_report_workload_lock(0, $stage);
+                    if (!$capacity) return true;
                     $stageStarted = hrtime(true);
                     try {
                         $m = match ($stage) {
