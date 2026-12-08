@@ -4,7 +4,8 @@ on:
     branches: [main]
     paths: ['.github/workflows/pohanch-receipt-retry.yml']
   schedule:
-    - cron: '*/5 * * * *'
+        # 09:00–21:00 Asia/Karachi, inclusive (UTC+05:00).
+    - cron: '0 4-16 * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ['Deploy Production']
