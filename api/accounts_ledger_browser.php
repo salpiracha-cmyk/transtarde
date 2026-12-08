@@ -426,13 +426,17 @@ if($homeLedger||($category==='party'&&$party!==''&&isset($historyOnly[sac_normal
  $rows[]=['publicPostId'=>tt_accounts_public_post($store,$store['journals'][$activity['voucher']]??[]),'amendmentNote'=>tt_accounts_amendment_note($store['journals'][$activity['voucher']]??[],$store),'date'=>$activity['date'],'voucher'=>$activity['voucher'],'account'=>$activity['account'],'accountName'=>$activity['accountName'],'reference'=>$activity['reference'],'narration'=>$activity['accountName'].' · '.$activity['purpose'].' · Paid to '.$activity['recipient'].' · For '.($activity['expenseForName']??'Shared–Common').($activity['assetName']!==''?' · '.$activity['assetName'].' '.$activity['registrationNo']:''),'party'=>$activity['recipient'],'debit'=>0,'credit'=>0,'balance'=>null,'activityOnly'=>true,'expenseAmount'=>$activity['amount'],'chequeNo'=>'','bankReference'=>''];
 }
 if($familyStatement){$family=sac_family_statement($store,$entity,$account,$from,$to);$rows=$family['rows'];$opening=$family['opening'];$closing=$family['closing'];$balanceUnavailable=$family['balanceUnavailable'];}
-$ledgerReferences=[];
-foreach($rows as &$row){
-    $voucher=(string)$row['voucher'];
-    $journal=$store['journals'][$voucher]??null;
-    $row['displayReference']=is_array($journal)?($ledgerReferences[$voucher]??=tt_accounts_ledger_reference($store,$journal)):(string)($row['reference']??'');
-}
-unset($row);
+$addDisplayReferences=static function(array &$visibleRows)use($store):void{
+    $ledgerReferences=[];
+    foreach($visibleRows as &$row){
+        $voucher=(string)$row['voucher'];
+        $journal=$store['journals'][$voucher]??null;
+        $row['displayReference']=is_array($journal)?($ledgerReferences[$voucher]??=tt_accounts_ledger_reference($store,$journal)):(string)($row['reference']??'');
+    }
+    unset($row);
+};
+$deferDisplayReferences=isset($_GET['page'])&&$query===''&&($_GET['format']??'')!=='csv';
+if(!$deferDisplayReferences)$addDisplayReferences($rows);
 if($query!=='')$rows=array_values(array_filter($rows,static fn($row)=>($row['displayReference']!==''&&str_contains(strtolower($row['displayReference']),$query))||(!preg_match('/^(?:\d{4}-)?\d+$/',$query)&&str_contains(strtolower(implode(' ',array_map('strval',$row))),$query))||tt_accounts_reference_matches($query,$row['voucher'])||tt_accounts_reference_matches($query,$row['publicPostId']??'')||tt_accounts_reference_matches($query,$row['reference'])||($row['chequeNo']!==''&&str_contains(strtolower($row['chequeNo']),$query))||($row['bankReference']!==''&&str_contains(strtolower($row['bankReference']),$query))||(preg_match('/^(?:\d{4}-)?\d+$/',$query)&&!preg_match('/^(?:[A-Z]+-)?\d{4}-\d+$/i',$row['reference'])&&str_contains(strtolower($row['reference']),$query))));
 // Ordinary ledgers are chronological. The Post ID Register keeps latest first.
 usort($rows,static function(array $a,array $b)use($postEntries):int{
@@ -474,6 +478,7 @@ if(isset($_GET['page'])){
  require_once __DIR__.'/accounts_ledger_pagination.php';
  $pageData=alb_page($rows,(int)$_GET['page'],(int)($_GET['pageSize']??50));
  $rows=$pageData['rows'];unset($pageData['rows']);
+ if($deferDisplayReferences)$addDisplayReferences($rows);
 }
 header('Content-Type: application/json; charset=UTF-8');
 echo json_encode($pageData+['ok'=>true,'entity'=>$entity,'revision'=>(int)($store['revision']??0),'accounts'=>array_map(static fn($code,$name)=>(['code'=>(string)$code,'name'=>$name]+(isset($familyHiddenCodes[(string)$code])?['hiddenFamilyLedger'=>true]:[])),array_keys($catalog),array_values($catalog)),'from'=>$from,'to'=>$to,'account'=>$account,'canonicalAccount'=>sac_family_account_alias($store,$entity,$account),'registerEntity'=>$registerEntity,'visibilityScope'=>$workflowRegister?'Permitted workflows':'All permitted company books','registerEntities'=>$postEntries?array_values(array_filter(['TTI','BRM','TG'],static fn($e)=>tt_user_can_access_entity($user,$e,'View'))):[],'currency'=>$entity==='ALL'?($registerEntity===''?'MIXED':($registerEntity==='TG'?'AED':'PKR')):($bankId!==''?($banks[$bankId]['currency']??''):($entity==='TG'?($cashId!==''?'AED':$nativeCurrency):'PKR')),'pendingRemittances'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_reserved($store,$bankId):0,'availableBalance'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_bank_balance($store,$bankId,$banks[$bankId]['currency'])['available']:null,'opening'=>$opening===null?null:round($opening,2),'closing'=>($account!==''||$party!=='')&&!$postEntries?$closing:null,'partyAliases'=>$partyAliases,'parties'=>array_keys($parties),'category'=>$category,'party'=>$party,'ledgerReviews'=>!$workflowRegister?sac_ledger_reviews($store,$entity):[],'statementWarnings'=>$family['warnings']??[],'familyStatement'=>$familyStatement,'unpaidHomeEntitlement'=>$family['unpaidHomeEntitlement']??null,'balanceMeaning'=>$family['balanceMeaning']??'','homeLedger'=>$homeLedger,'expenseTotal'=>$expenseTotal,'expenseCurrency'=>$entity==='TG'?'AED':'PKR','missingPartyLines'=>$category==='party'?$missingPartyLines:0,'unmatchedPartyRows'=>$category==='party'?$unmatchedPartyRows:[],'balanceUnavailable'=>($familyStatement||in_array($category,['party','bank'],true))&&$balanceUnavailable,'hasExporterEstimates'=>$hasExporterEstimates,'unpricedExporterEstimates'=>$unpricedExporterEstimates,'invoiceRows'=>$partyInvoices,'invoiceTotals'=>$invoiceTotals,'provisionalTotals'=>$provisionalTotals,'serviceGroup'=>$serviceGroup,'serviceGroups'=>slg_groups(),'serviceClassificationReviews'=>slg_reviews($store,$entity,$partyMasters),'rows'=>$rows],JSON_UNESCAPED_UNICODE);
