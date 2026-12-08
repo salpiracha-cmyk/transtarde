@@ -565,3 +565,12 @@
 .oceanBlPage[data-bl-paginate],.oceanBlContinuation{height:297mm}
 .oceanBlContinuation .oceanBlGoods{min-height:0}
 .cooFixedConsignee{white-space:pre-line}
+
+/* KCCI alignment: only live editor output is calibrated; stationery and archives stay unchanged. */
+.cooLetterpadPage.cooAlignedPrint .cooFixedField{transform:translate(var(--coo-align-x,0mm),var(--coo-align-y,-5mm))}
+.cooPrintAlignment{display:grid;gap:6px;padding:9px 12px;background:#fff;border-bottom:1px solid var(--line);font-size:12px}
+.cooAlignmentHeading{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.cooAlignmentRow{display:grid;grid-template-columns:minmax(80px,1fr) auto minmax(74px,auto) auto;align-items:center;gap:6px;max-width:290px}
+.cooAlignmentRow output{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+.cooPrintAlignment #cooAlignmentWarning:empty{display:none}
+.cooPrintAlignment #cooAlignmentWarning{color:#a21a1a}

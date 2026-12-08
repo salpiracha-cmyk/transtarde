@@ -1361,15 +1361,46 @@ function renderBL__legacy_v1(d){renderBLBeforeSplitWorkspace(d);splitLotDocument
 const renderCommercialBeforeSplitWorkspace=renderCommercial__legacy_v0;
 function renderCommercial__legacy_v1(d){renderCommercialBeforeSplitWorkspace(d);splitLotDocumentWorkspace(d,'commercial','Commercial Invoice')};
 const renderCOOBeforeSplitWorkspace=renderCOO__legacy_v0;
+// KCCI printer calibration is a browser preference, never a shipment field.
+const COO_ALIGNMENT_KEY='kcci-coo-print-alignment-v1';
+const COO_ALIGNMENT_DEFAULT={x:0,y:8};
+let cooAlignmentSession={...COO_ALIGNMENT_DEFAULT};
+function normalizeCOOAlignment(value){
+ const axis=(n,fallback)=>typeof n==='number'&&Number.isFinite(n)?Math.max(-15,Math.min(15,Math.round(n*4)/4)):fallback;
+ return {x:axis(value?.x,0),y:axis(value?.y,8)};
+}
+function readCOOAlignment(){
+ try{const raw=localStorage.getItem(COO_ALIGNMENT_KEY);if(raw!==null)cooAlignmentSession=normalizeCOOAlignment(JSON.parse(raw));}catch(error){}
+ return {...cooAlignmentSession};
+}
+function writeCOOAlignment(value){
+ cooAlignmentSession=normalizeCOOAlignment(value);
+ try{localStorage.setItem(COO_ALIGNMENT_KEY,JSON.stringify(cooAlignmentSession));}catch(error){}
+ return {...cooAlignmentSession};
+}
+function cooAlignmentControls(){
+ const row=(axis,label)=>`<div class="cooAlignmentRow"><span>${label}</span><button type="button" class="btn small soft" data-coo-axis="${axis}" data-coo-step="-1" aria-label="Move ${label.toLowerCase()} negative">−</button><output data-coo-value="${axis}" aria-live="polite"></output><button type="button" class="btn small soft" data-coo-axis="${axis}" data-coo-step="1" aria-label="Move ${label.toLowerCase()} positive">+</button></div>`;
+ return `<div class="cooPrintAlignment" aria-label="Print alignment"><div class="cooAlignmentHeading"><b>PRINT ALIGNMENT</b><button class="btn small soft" type="button" id="cooResetAlignment">Reset</button></div>${row('x','Horizontal')}${row('y','Vertical')}<div class="metaText">Positive: right / down. Saved on this browser. 0.25 mm per click.</div><div id="cooAlignmentWarning" role="status" class="metaText"></div></div>`;
+}
 function renderCOO(d){
  const s=shipment(),c=contractByRef(s.contractRef),x=s.coo,exporter=s.seller==='TG'?pakistanExporterKey(s):c.seller;
  const company=masterValues('companies').find(values=>String(values[1]||'').toUpperCase()===String(exporter||'').toUpperCase());
  const description=commercialDescriptionText(s,s.seller==='TG'?pakistanOriginContext(s,c):c);
- d.innerHTML=`<div class="lotSplitWorkspace"><div class="lotFormPane"><div class="section"><h3>CERTIFICATE OF ORIGIN — KCCI</h3><div class="notice">Save the draft with the fixed KCCI letterpad background. Printing on physical KCCI stationery removes the background. Use 8.4 × 11.1 inch paper, Actual size / 100% scale, and no browser headers or footers.</div><div class="grid2"><div class="field"><label>${esc(SELLERS[exporter]||'Exporter')} KCCI Membership Number</label><input id="cooMembership" value="${esc(x.membershipNo||company?.[8]||(exporter==='TTI'?'36453':''))}"></div><div class="field"><label>Date</label><input id="cooDate" type="date" value="${esc(x.date||TODAY())}"></div><div class="field full"><label for="cooConsigneeChoice">Consignee</label><select id="cooConsigneeChoice"></select><div id="cooConsigneeDetails" class="cooConsigneeDetails" aria-live="polite"></div></div><div class="field full"><label>Description of Goods — from saved B/L Draft</label><textarea id="cooDesc" readonly>${esc(description)}</textarea><div class="metaText">Save amendments in B/L Draft to update the goods wording on Commercial Invoice, Packing List and COO. The saved description and HS code stay within this column.</div></div></div><div class="toolbar"><div class="spacer"></div><button class="btn navy" id="saveCOO">SAVE</button><button class="btn green" id="printCOODraft">SAVE PDF WITH KCCI BACKGROUND</button><button class="btn amber" id="printCOOOverlay">PRINT ON KCCI LETTERPAD</button></div></div></div><aside class="lotPreviewPane"><div class="lotPreviewHead"><b>Certificate of Origin</b><span>KCCI alignment preview</span></div><div class="lotPreviewPaper" id="cooPreview"></div></aside></div>`;
+ d.innerHTML=`<div class="lotSplitWorkspace"><div class="lotFormPane"><div class="section"><h3>CERTIFICATE OF ORIGIN — KCCI</h3><div class="notice">Save the draft with the fixed KCCI letterpad background. Printing on physical KCCI stationery removes the background. Use 8.4 × 11.1 inch paper, Actual size / 100% scale, and no browser headers or footers.</div><div class="grid2"><div class="field"><label>${esc(SELLERS[exporter]||'Exporter')} KCCI Membership Number</label><input id="cooMembership" value="${esc(x.membershipNo||company?.[8]||(exporter==='TTI'?'36453':''))}"></div><div class="field"><label>Date</label><input id="cooDate" type="date" value="${esc(x.date||TODAY())}"></div><div class="field full"><label for="cooConsigneeChoice">Consignee</label><select id="cooConsigneeChoice"></select><div id="cooConsigneeDetails" class="cooConsigneeDetails" aria-live="polite"></div></div><div class="field full"><label>Description of Goods — from saved B/L Draft</label><textarea id="cooDesc" readonly>${esc(description)}</textarea><div class="metaText">Save amendments in B/L Draft to update the goods wording on Commercial Invoice, Packing List and COO. The saved description and HS code stay within this column.</div></div></div><div class="toolbar"><div class="spacer"></div><button class="btn navy" id="saveCOO">SAVE</button><button class="btn green" id="printCOODraft">SAVE PDF WITH KCCI BACKGROUND</button><button class="btn amber" id="printCOOOverlay">PRINT ON KCCI LETTERPAD</button></div></div></div><aside class="lotPreviewPane"><div class="lotPreviewHead"><b>Certificate of Origin</b><span>KCCI alignment preview</span></div>${cooAlignmentControls()}<div class="lotPreviewPaper" id="cooPreview"></div></aside></div>`;
  const q=selector=>d.querySelector(selector),choice=q('#cooConsigneeChoice'),details=q('#cooConsigneeDetails'),paper=q('#cooPreview');
  const saveButton=q('#saveCOO'),draftButton=q('#printCOODraft'),overlayButton=q('#printCOOOverlay');
  const read=()=>({membershipNo:q('#cooMembership').value.trim(),date:q('#cooDate').value,description,consigneeChoice:choice.value,saved:true});
- const output=(coo,overlay=false)=>cooDoc({...s,coo},c,overlay);
+ let alignment=readCOOAlignment();
+ const output=(coo,overlay=false)=>cooDoc({...s,coo},c,overlay,alignment);
+ const alignmentPanel=q('.cooPrintAlignment'),alignmentWarning=q('#cooAlignmentWarning');
+ const showAlignment=()=>{
+  for(const axis of ['x','y']){
+   const n=alignment[axis];
+   alignmentPanel.querySelector(`[data-coo-value="${axis}"]`).textContent=(n>0?'+':'')+n.toFixed(2)+' mm';
+   alignmentPanel.querySelector(`[data-coo-axis="${axis}"][data-coo-step="-1"]`).disabled=n<=-15;
+   alignmentPanel.querySelector(`[data-coo-axis="${axis}"][data-coo-step="1"]`).disabled=n>=15;
+  }
+ };
  let saving=false;
  const preview=()=>{
   const party=cooConsignee(s,c,choice.value);
@@ -1377,8 +1408,17 @@ function renderCOO(d){
   details.classList.toggle('notice',!party);
   saveButton.disabled=draftButton.disabled=overlayButton.disabled=saving||!party;
   paper.innerHTML=party?output(read()):'<div class="previewEmpty">Select a consignee to prepare the certificate.</div>';
-  fitCOOPages(paper);
+  const fits=fitCOOPages(paper);
+  alignmentWarning.textContent=party&&!fits?'Content may not fit on the letterpad. Reduce the offset or review the document.':'';
+  if(!fits)draftButton.disabled=overlayButton.disabled=true;
  };
+ const adjustAlignment=value=>{alignment=writeCOOAlignment(value);showAlignment();preview();};
+ alignmentPanel.querySelectorAll('[data-coo-axis]').forEach(button=>button.onclick=()=>{
+  const axis=button.dataset.cooAxis;
+  adjustAlignment({...alignment,[axis]:alignment[axis]+Number(button.dataset.cooStep)*.25});
+ });
+ q('#cooResetAlignment').onclick=()=>adjustAlignment(COO_ALIGNMENT_DEFAULT);
+ showAlignment();
  const drawChoices=selected=>{
   const options=cooConsigneeOptions(s,c);
   const available=options.some(row=>row.value===selected);
@@ -2883,6 +2923,11 @@ function fitCOOPages(root){
   const base=parseFloat(getComputedStyle(field).fontSize),overflow=()=>field.scrollWidth>field.clientWidth+1||field.scrollHeight>field.clientHeight+1;
   for(let size=base-.25;overflow()&&size>=6.5*96/72;size-=.25)field.style.fontSize=size+'px';
   if(overflow())fits=false;
+  const page=field.closest('.cooAlignedPrint');
+  if(page){
+   const box=page.getBoundingClientRect(),bounds=field.getBoundingClientRect();
+   if(bounds.left<box.left-1||bounds.top<box.top-1||bounds.right>box.right+1||bounds.bottom>box.bottom+1)fits=false;
+  }
  }
  return fits;
 }
@@ -3868,11 +3913,15 @@ function packingListDoc(s,c,custom=false,internalTG=false){c=shipmentDocumentCon
  const chunks=[rows.slice(0,4)];for(let i=4;i<rows.length;i+=12)chunks.push(rows.slice(i,i+12));const totalPages=chunks.length;
  return chunks.map((part,index)=>{const breakBulk=isBreakBulk(dc),table=breakBulk?`<h3 class="docSection">PACKAGE DETAILS</h3><table class="docTable specimenContainerTable commercialPackingContainers"><thead><tr><th>PACKING / BRAND</th><th>PACKAGES</th><th>NET WEIGHT</th><th>GROSS WEIGHT</th></tr></thead><tbody>${part.map(row=>`<tr><td>${esc([row.brand,row.packing].filter(Boolean).join(' / '))}</td><td>${num(row.bags).toLocaleString()} BAGS</td><td>${documentKg(row.netKg)}</td><td>${documentKg(row.grossKg||row.netKg)}</td></tr>`).join('')}</tbody>${index===totalPages-1?`<tfoot><tr><th>TOTAL</th><th>${num(t.bags).toLocaleString()} BAGS</th><th>${documentKg(t.net)}</th><th>${documentKg(t.gross)}</th></tr></tfoot>`:''}</table>`:`<h3 class="docSection">CONTAINER / SEAL DETAILS</h3><table class="docTable specimenContainerTable commercialPackingContainers"><thead><tr><th>CONTAINER NO.</th><th>SEAL NO.</th><th>PACKAGES</th><th>NET WEIGHT</th><th>GROSS WEIGHT</th></tr></thead><tbody>${part.map(row=>`<tr><td>${esc(row.number||'PENDING')}</td><td>${esc(row.seal||'PENDING')}</td><td>${num(row.bags).toLocaleString()} BAGS</td><td>${documentKg(row.netKg)}</td><td>${documentKg(row.grossKg||row.netKg)}</td></tr>`).join('')}</tbody>${index===totalPages-1?`<tfoot><tr><th colspan="2">TOTAL</th><th>${num(t.bags).toLocaleString()} BAGS</th><th>${documentKg(t.net)}</th><th>${documentKg(t.gross)}</th></tr></tfoot>`:''}</table>`;const body=index===0?refs+route+summary+table:ttApprovedInvoiceReference(x.invoiceNo||dc.ref,x.date)+table;return pageDoc(dc,'PACKING LIST',`${body}${index===totalPages-1?conditionalOutputSignature(dc):''}`).replace(/<div class="docPageNo">Generated[\s\S]*?<\/div>/,`<div class="docPageNo">PAGE ${index+1} OF ${totalPages}</div>`)}).join('')
 }
-function cooDoc(s,c,overlay=false){c=shipmentDocumentContext(s,c);
+function cooDoc(s,c,overlay=false,alignment=null){c=shipmentDocumentContext(s,c);
  const dc=s.seller==='TG'?pakistanOriginContext(s,c):c,t=actualTotals(s,dc),party=cooConsignee(s,c),seller=s.documentParties?.cooExporter||sellerOf(dc),description=commercialDescriptionText(s,dc),packages=packingSummaryGroups(s,dc,t).map(g=>packingPackageText({type:g.bagType,size:g.bagSize,unit:g.unit,masterBag:g.masterBag},g.bags,dc)).join('<br>'),marks=documentBrandMarks(s,dc),exporterKey=s.seller==='TG'?pakistanExporterKey(s):c.seller,company=masterValues('companies').find(values=>String(values[1]||'').toUpperCase()===String(exporterKey||'').toUpperCase()),chamber=s.documentParties?.chamber||companyChamberDetails(exporterKey),membership=chamber.membershipNo,ownerName=chamber.signatory,designation=chamber.designation,invoice=s.commercial?.invoiceNo||dc.ref,lc=lcApplies(s,c)?`L/C NO. ${esc(s.lc.lcNo)} DATED ${fmtHTML(s.lc.lcDate)}`:'';
  if(!party)throw Error('The selected COO consignee is no longer in the B/L Draft. Select a consignee.');
  const fields=`<div class="cooFixedField cooFixedExporter"><b>${esc(ttProperNounOutput(seller.name))}</b><br>${esc(ttProperNounOutput(seller.address))}</div><div class="cooFixedField cooFixedConsignee"><b>${esc(ttProperNounOutput(party.name))}</b><br>${esc(ttProperNounOutput(party.address))}</div><div class="cooFixedField cooFixedMembership">${esc(membership)}</div><div class="cooFixedField cooFixedTransport"><b>BY SEA</b><br><b>VESSEL NAME:</b> ${esc(ttOutputEnglish(s.bl?.vessel||intendedVesselFor(s)||''))} &nbsp;&nbsp; <b>VOY:</b> ${esc(ttOutputEnglish(s.bl?.voyage||''))}<br><b>B/L NUMBER:</b> ${esc(s.bl?.blNo||'PENDING')}</div><div class="cooFixedField cooFixedMarks">${esc(ttOutputEnglish(marks||'AS PER B/L'))}</div><div class="cooFixedField cooFixedPackages">${packages||`${num(t.bags).toLocaleString()} BAGS`}</div><div class="cooFixedField cooFixedDescription"><b>${esc(formatOutputBrandReferences(description.toUpperCase(),dc)).replace(/\n/g,'<br>')}</b>${!/\bHS\s*CODE\s*:/i.test(description)?`<br><b>HS CODE: ${esc(docHsCode(s,dc)||'')}</b>`:''}</div><div class="cooFixedField cooFixedWeight"><b>GROSS WEIGHT</b><br>${documentMTonsFromKg(t.gross)}<br><br><b>NET WEIGHT</b><br>${documentMTonsFromKg(t.net)}</div><div class="cooFixedField cooFixedOther"><b>INVOICE NO. ${esc(invoice)} DATED ${fmtHTML(s.commercial?.date||s.bl?.onBoardDate||TODAY())}</b>${lc?`<br><b>${lc}</b>`:''}</div><div class="cooFixedField cooFixedSignatory cooFixedName"><b>${esc(ttOutputEnglish(ownerName))}</b></div><div class="cooFixedField cooFixedDesignation">${esc(ttOutputEnglish(designation))}</div><div class="cooFixedField cooFixedCompany">${esc(ttOutputEnglish(seller.name))}</div>`;
- return`<div class="printDoc cooPrintDoc"><section class="docPage cooLetterpadPage ${overlay?'cooPhysicalPrint':''}">${overlay?'':'<img class="cooLetterpadBackground" src="assets/KCCI_COO_letterpad.jpg" alt="KCCI Certificate of Origin letterpad">'}${fields}</section></div>`
+ // The original physical overlay translates by -5 mm. Calibration is relative
+ // to that existing print position, so +8 mm actually moves the output down 8 mm.
+ const calibrated=alignment?normalizeCOOAlignment(alignment):null;
+ const alignmentStyle=calibrated?` style="--coo-align-x:${calibrated.x}mm;--coo-align-y:${calibrated.y-5}mm"`:'';
+ return`<div class="printDoc cooPrintDoc"><section class="docPage cooLetterpadPage ${overlay?'cooPhysicalPrint':''}${calibrated?' cooAlignedPrint':''}"${alignmentStyle}>${overlay?'':'<img class="cooLetterpadBackground" src="assets/KCCI_COO_letterpad.jpg" alt="KCCI Certificate of Origin letterpad">'}${fields}</section></div>`
 }
 function renderShipmentWorkspace(){
  const cancelled=shipment();if(cancelled?.kind==='lot'&&cancelled.cancelled){
