@@ -55,7 +55,7 @@ function tt_fi_advice_matches(array $root,array $store): array {
     }
     return $links;
 }
-function tt_fi_advice_root(): array {
+function tt_fi_advice_payload(): string {
     $env=static function(string $name): string { $key='TT_'.$name;return defined($key)?(string)constant($key):(string)(getenv($key)?:''); };
     if($env('DB_HOST')!==''&&$env('DB_NAME')!==''&&$env('DB_USER')!==''){
         $db=new PDO('mysql:host='.$env('DB_HOST').';dbname='.$env('DB_NAME').';charset=utf8mb4',$env('DB_USER'),$env('DB_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
@@ -63,10 +63,13 @@ function tt_fi_advice_root(): array {
     }else{
         $ops=tt_fi_advice_read_json(TT_DATA_DIR.'/operations.json');$payload=$ops['values']['transtrade_export_v3_operational']??'';
     }
-    $root=is_string($payload)?json_decode($payload,true):null;return is_array($root)?$root:[];
+    return is_string($payload)?$payload:'';
 }
-function tt_fi_advice_read_json(string $path): array {
-    if(!is_file($path))return [];
+function tt_fi_advice_root(): array {
+    $root=json_decode(tt_fi_advice_payload(),true);return is_array($root)?$root:[];
+}
+function tt_fi_advice_read_text(string $path): string {
+    if(!is_file($path))return '';
     $h=fopen($path,'r');if(!$h||!flock($h,LOCK_SH))throw new RuntimeException('FI tagging source unavailable.');
     try{$raw=stream_get_contents($h);}finally{flock($h,LOCK_UN);fclose($h);}
     $value=$raw?json_decode($raw,true):null;if(!is_array($value))throw new RuntimeException('FI tagging source unreadable.');return $value;
