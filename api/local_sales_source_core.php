@@ -120,7 +120,12 @@ function lsc_candidates(array $values,array $books): array {
         }
         // Unknown historical postings require review, never a guessed second sale.
         foreach((array)($books['journals']??[]) as $j){
-            if(($j['status']??'')!=='Posted'||($j['entity']??'')!==$c['entity']||($j['sourceType']??'')!=='LOCAL_SALE_RECOGNIZED'||($j['meta']['soda']??'')!==$c['soda'])continue;
+            if(($j['status']??'')!=='Posted'||($j['sourceType']??'')!=='LOCAL_SALE_RECOGNIZED')continue;
+            if(($j['entity']??'')!==$c['entity']){
+                if(($j['meta']['sourceKey']??'')===$c['sourceKey'])$c['reviewHold']='This loading has a sale in another company. Reconcile the company before posting.';
+                continue;
+            }
+            if(($j['meta']['soda']??'')!==$c['soda'])continue;
             $linked=$books['localSalesCandidates'][$j['meta']['localSaleCandidateId']??'']??null;
             if(!$linked||($linked['journalId']??'')!==($j['id']??''))$c['reviewHold']='A historical sale posting needs reconciliation before this loading can be approved.';
         }
