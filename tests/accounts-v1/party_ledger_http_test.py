@@ -257,11 +257,11 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
                 assert matching.count()==1,'Unassigned company lines must remain available for source review'
                 matching.locator('summary').click()
                 assert 'POST-2026-00005' in matching.inner_text() and 'do not create another payment' in matching.inner_text()
-                page.locator('#tal-party').fill('ACME Rice');page.locator('#tal-party').press('Enter')
-                page.wait_for_selector('[data-post-id="POST-2026-00002"]')
-                page.locator('#tal-period').select_option('range');page.wait_for_selector('#tal-from')
+                assert page.locator('#tal-period').input_value()=='range'
+                page.locator('#tal-party').fill('ACME Rice')
                 page.locator('#tal-from').fill('2026-07-01');page.locator('#tal-to').fill('2026-07-31')
                 page.locator('#tal-go').click()
+                page.wait_for_selector('[data-post-id="POST-2026-00002"]')
                 page.wait_for_function("!document.querySelector('#tal-export').disabled")
                 content=page.locator('#tal-result').inner_text()
                 assert 'Opening -100.00' in content and 'Closing -35.00' in content
