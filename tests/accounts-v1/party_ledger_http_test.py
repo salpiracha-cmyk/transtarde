@@ -258,9 +258,15 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
                 matching.locator('summary').click()
                 assert 'POST-2026-00005' in matching.inner_text() and 'do not create another payment' in matching.inner_text()
                 assert page.locator('#tal-period').input_value()=='range'
-                page.locator('#tal-party').fill('ACME Rice')
                 page.locator('#tal-from').fill('2026-07-01');page.locator('#tal-to').fill('2026-07-31')
-                page.locator('#tal-go').click()
+                with page.expect_response(lambda r:'accounts_ledger_browser.php?' in r.url and 'from=2026-07-01' in r.url) as dated:
+                    page.locator('#tal-go').click()
+                assert dated.value.json()['ok']
+                page.wait_for_function("!document.querySelector('#tal-result').textContent.includes('Loading ledger')")
+                page.locator('#tal-party').fill('ACME Rice')
+                with page.expect_response(lambda r:'accounts_ledger_browser.php?' in r.url and 'from=2026-07-01' in r.url and 'party=ACME' in r.url) as buyer:
+                    page.locator('#tal-party').press('Enter')
+                assert buyer.value.json()['ok']
                 page.wait_for_selector('[data-post-id="POST-2026-00002"]')
                 page.wait_for_function("!document.querySelector('#tal-export').disabled")
                 content=page.locator('#tal-result').inner_text()
