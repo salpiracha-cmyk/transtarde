@@ -72,7 +72,13 @@ function tt_fi_advice_read_text(string $path): string {
     if(!is_file($path))return '';
     $h=fopen($path,'r');if(!$h||!flock($h,LOCK_SH))throw new RuntimeException('FI tagging source unavailable.');
     try{$raw=stream_get_contents($h);}finally{flock($h,LOCK_UN);fclose($h);}
-    $value=$raw?json_decode($raw,true):null;if(!is_array($value))throw new RuntimeException('FI tagging source unreadable.');return $value;
+    if($raw===false||$raw==='')throw new RuntimeException('FI tagging source unreadable.');
+    return $raw;
+}
+function tt_fi_advice_read_json(string $path): array {
+    $raw=tt_fi_advice_read_text($path);
+    if($raw==='')return [];
+    $value=json_decode($raw,true);if(!is_array($value))throw new RuntimeException('FI tagging source unreadable.');return $value;
 }
 function tt_fi_advice_label(array $tag): string {
     if(($tag['status']??'')!=='Matched')return '';
