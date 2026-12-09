@@ -5,6 +5,13 @@
  const same=(a,b)=>canonical(a)===canonical(b);
  const confirms=(found,want)=>found&&Object.keys(want).every(k=>same(found[k],want[k]));
  const rows=v=>{const a=JSON.parse(v||'[]');if(!Array.isArray(a))throw Error('Saved operational records are invalid.');return a;};
+ async function retryLocalSale(sourceId,access){
+  const response=await fetch('/api/local_sales_control.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'retry_dispatch',sourceId:String(sourceId),csrf:access.csrf})});
+  const data=await response.json();
+  if(!response.ok||!data.ok)throw Error('The loading is saved. Accounts posting could not be checked.');
+  return data.localSalesPostings||{};
+ }
  async function commit({endpoint,access,key,record,before=null,prefix='',arrivalBefore=null}){
   const identity=r=>r?.id??(key==='tt35localsales'?r?.soda:key==='tt35exportersale'?r?.ref:undefined),refField=key==='tt35localsales'?'soda':key==='tt35exportersale'?'ref':'slip';
   if(!keys.has(key)||!identity(record))throw Error('A supported record and stable identity are required.');
@@ -17,11 +24,17 @@
   const confirmedFacts=r=>{
     const x={...r};
     if(key==='tt30slips')delete x.accountsReceiptRequested;
+    if(key==='tt35localsales'&&x.loads)x.loads=x.loads.map(({autoRecognitionRequested,...load})=>load);
     return x;
   };
   const comparable=r=>{const x=confirmedFacts(r);if(prefix)delete x[refField];return x;};
   const related=source=>Object.fromEntries((key==='tt32stockadj'?['tt32labourfeed']:key==='tt39physicalconfirmations'?['tt32stockadj']:arrivalBefore?['tt30queue']:[]).filter(k=>typeof source.values?.[k]==='string').map(k=>[k,{value:source.values[k],version:Number(source.meta?.[k]?.version||0)}]));
-  if(matches.length===1&&confirms(comparable(matches[0]),comparable(record)))return {record:matches[0],value:JSON.stringify(current),version:Number(snapshot.meta?.[key]?.version||0),related:related(snapshot)};
+  if(matches.length===1&&confirms(comparable(matches[0]),comparable(record))){
+    const saved=matches[0];
+    const postings=key==='tt35localsales'&&saved.loads?.some(load=>load.autoRecognitionRequested)
+      ?await retryLocalSale(identity(saved),access).catch(()=>null):null;
+    return {record:saved,value:JSON.stringify(current),version:Number(snapshot.meta?.[key]?.version||0),related:related(snapshot),localSalesPostings:postings};
+  }
   if(matches.length>1||(before?!same(matches[0],before):matches.length))throw Object.assign(Error('This record changed elsewhere. Reload and review it before amending.'),{editable:true});
   const candidate=JSON.parse(JSON.stringify(record));
   if(prefix&&!before){candidate[refField]=prefix+String(current.reduce((n,r)=>Math.max(n,Number(String(r[refField]||'').replace(prefix,''))||0),0)+1).padStart(5,'0');}
@@ -31,7 +44,7 @@
   if(typeof saved.value!=='string'||!Number.isInteger(saved.keyVersion)||saved.keyVersion<=baseVersion)throw Error('The server acknowledgement is incomplete. Retry the same save to verify it before clearing your entry.');
   const value=saved.value,confirmed=rows(value).filter(r=>String(identity(r))===String(identity(candidate)));
   if(confirmed.length!==1||!confirms(confirmedFacts(confirmed[0]),confirmedFacts(candidate)))throw Error('The server did not confirm these details. Retry the same save.');
-  return {record:confirmed[0],value,version:Number(saved.keyVersion||0),related:saved.related||{}};
+  return {record:confirmed[0],value,version:Number(saved.keyVersion||0),related:saved.related||{},localSalesPostings:saved.localSalesPostings||null};
  }
  const access=()=>window.TT_MODULE_ACCESS||{};
  const tokenFor=(key,record)=>'tt_ui_mill_action_'+access().userId+'_'+key+'_'+(record.entity||'TTI')+'_'+(record.millId||record.millName||record.locationName||'');
@@ -59,5 +72,5 @@
   catch(e){if(key==='tt30queue'){const status=document.getElementById('queueSaveStatus');if(status){status.textContent='NOT SAVED TO SERVER — '+e.message+' Your original entry is retained for confirmation.';status.style.color='#b42318';}}if(e.editable){intent.editable=true;localStorage.setItem(token,JSON.stringify(intent));}pendingPanel(token,intent);window.TT_ARRIVAL_RECOVERY?.capturePending();alert(e.message+' Your entry is retained. Retry Save to confirm the same record.');}
   finally{busy=false;if(form)form.inert=wasInert;}
  }
- window.TT_MILL_ACTION_SAVE={commit,save,showRecovery};
+ window.TT_MILL_ACTION_SAVE={commit,save,showRecovery,retryLocalSale:sourceId=>retryLocalSale(sourceId,access())};
 })();

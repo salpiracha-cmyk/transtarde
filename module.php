@@ -623,6 +623,7 @@ $sharedBootstrap = <<<'HTML'
       for(const [k,row] of Object.entries({[key]:{value:result.value,version:result.version},...result.related})){
         if(!keys.includes(k)||pending.has(k))continue;directSet(k,row.value);committedValues.set(k,row.value);receipts.set(k,row.value);keyVersions.set(k,Number(row.version||0));remoteKeys.add(k);
       }
+      if(key==='tt35localsales')Object.defineProperty(result.record,'localSalesPostings',{value:result.localSalesPostings});
       dispatchEvent(new CustomEvent('tt:shared-saved',{detail:{key}}));return result.record;
     }catch(error){settleCommits(error.message||'The Milling action was not confirmed.');throw error;}
     finally{keys.forEach(k=>inFlight.delete(k));saveHolds--;settleCommits();waiting()}

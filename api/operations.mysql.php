@@ -7,7 +7,7 @@ require_once __DIR__.'/operations_policy.php';
 require_once __DIR__.'/operations_read_policy.php';
 require_once __DIR__.'/commodity_weights_core.php';
 require_once __DIR__.'/exmill_corn_core.php';
-require_once __DIR__.'/local_sales_source_core.php';
+require_once __DIR__.'/local_sales_posting_core.php';
 require_once __DIR__.'/pohanch_receipt_core.php';
 require_once __DIR__.'/native_loading_handoff.php';
 
@@ -74,6 +74,26 @@ function operations_related(array $values,array $meta,array $actor,array $keys):
     if(!$keys)return [];
     $visible=os_project($actor,$values,$meta);$values=$visible['values'];$meta=$visible['meta'];
     $out=[];foreach($keys as $key)if(isset($values[$key]))$out[$key]=['value'=>(string)$values[$key],'version'=>$meta[$key]['version']??null];return $out;
+}
+/** The load is already durable. A bookkeeping failure must never invite a second stock entry. */
+function operations_local_sales_postings(string $key,string $before,string $after,array $user): array {
+    if($key!=='tt35localsales')return [];
+    $old=array_column(tt_inv_rows([$key=>$before?:'[]'],$key),null,'id');
+    $ids=[];
+    foreach(tt_inv_rows([$key=>$after],$key) as $sale){
+        $id=(string)($sale['id']??'');
+        if($id===''||($old[$id]??null)===$sale)continue;
+        foreach((array)($sale['loads']??[]) as $load){
+            if(empty($load['autoRecognitionRequested']))continue;
+            $ids[]=$id;
+            break;
+        }
+    }
+    try{return ['localSalesPostings'=>ls_auto_recognize($ids,$user)];}
+    catch(Throwable $error){
+        error_log('Local Sale posting after saved dispatch: '.$error->getMessage());
+        return ['localSalesPostingPending'=>true];
+    }
 }
 function operations_public_value(string $key,string $value,array $actor=[],array $context=[]): string {
     $context[$key]=$value;$visible=os_project($actor,$context);
@@ -847,7 +867,10 @@ function operations_file_fallback(array $user): never {
                 $value=pr_stamp_receipt_requests($old,$value,$arrivalBefore,$user);
                 if(!$printOnly)pr_validate_amendments($old,$value);
             }
-            if($key==='tt35localsales')$localSalesLock=lsc_lock_source_amendment($old,$value);
+            if($key==='tt35localsales'){
+                $value=lsc_mark_dispatches($old,$value,$user);
+                $localSalesLock=lsc_lock_source_amendment($old,$value);
+            }
             if(!$printOnly)$value=tt_inv_prepare_write($beforeValues,$key,$value,$user,$now);
             $nextValues=$beforeValues;$nextValues[$key]=$value;
             if($arrivalBefore!==null&&!$printOnly)$nextValues=operations_pohanch_arrival_effect($user,$beforeValues,$nextValues,$arrivalBefore);
@@ -872,7 +895,7 @@ function operations_file_fallback(array $user): never {
     if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($old,(string)($store['values'][$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly??false,(string)($store['values'][$key]??$value));
-    operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'updatedAt'=>gmdate('c'),'value'=>operations_public_value($key,(string)($store['values'][$key]??$value),$user,(array)$store['values']), 'related'=>operations_related($store['values'],$store['meta'],$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$old,(string)($store['values'][$key]??$value),$user));
+    operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'updatedAt'=>gmdate('c'),'value'=>operations_public_value($key,(string)($store['values'][$key]??$value),$user,(array)$store['values']), 'related'=>operations_related($store['values'],$store['meta'],$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$old,(string)($store['values'][$key]??$value),$user) + operations_local_sales_postings($key,$old,(string)($store['values'][$key]??$value),$user));
 }
 
 try {
@@ -1064,7 +1087,10 @@ try {
         $value=pr_stamp_receipt_requests($oldPayload,$value,$arrivalBefore,$user);
         if(!$printOnly)pr_validate_amendments($oldPayload,$value);
     }
-    if($key==='tt35localsales')$localSalesLock=lsc_lock_source_amendment($oldPayload,$value);
+    if($key==='tt35localsales'){
+        $value=lsc_mark_dispatches($oldPayload,$value,$user);
+        $localSalesLock=lsc_lock_source_amendment($oldPayload,$value);
+    }
     if(!$printOnly)$value=tt_inv_prepare_write($key==='tt38labourbills'?array_replace($scopeValues,$beforeValues):$beforeValues,$key,$value,$user,$nowIso);
     $nextValues=$beforeValues;$nextValues[$key]=$value;
     if($arrivalBefore!==null&&!$printOnly)$nextValues=operations_pohanch_arrival_effect($user,$beforeValues,$nextValues,$arrivalBefore);
@@ -1089,7 +1115,7 @@ try {
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($oldPayload,(string)($nextValues[$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     if($inventoryLock){$release=$db->prepare('SELECT RELEASE_LOCK(?)');$release->execute(['tt_inventory_'.substr(hash('sha256',operations_env('DB_NAME')),0,24)]);$inventoryLock=false;}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly,(string)($nextValues[$key]??$value));
-    operations_respond(['ok' => true, 'revision' => $version, 'keyVersion' => $version, 'updatedAt' => gmdate('c'), 'value' => operations_public_value($key,(string)($nextValues[$key]??$value),$user,array_replace($scopeValues,$nextValues)), 'related'=>operations_related(array_replace($scopeValues,$nextValues),$productionMeta,$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$oldPayload,(string)($nextValues[$key]??$value),$user));
+    operations_respond(['ok' => true, 'revision' => $version, 'keyVersion' => $version, 'updatedAt' => gmdate('c'), 'value' => operations_public_value($key,(string)($nextValues[$key]??$value),$user,array_replace($scopeValues,$nextValues)), 'related'=>operations_related(array_replace($scopeValues,$nextValues),$productionMeta,$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$oldPayload,(string)($nextValues[$key]??$value),$user) + operations_local_sales_postings($key,$oldPayload,(string)($nextValues[$key]??$value),$user));
 } catch (DomainException|InvalidArgumentException $e) {
     if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
     lsc_unlock($localSalesLock??null);

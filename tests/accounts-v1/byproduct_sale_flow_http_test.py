@@ -159,3 +159,68 @@ require $argv[1];
     assert d['advanceJournal']['date']=='2026-11-14'
     changed=json.loads(json.dumps(sale_source));changed['pay'][0]['amount']=1;assert guard_check(sale_source,changed).startswith('BLOCKED:')
     print('PASS source-derived advance, buyer subsidiary cleared on dispatch, posted payment amendment blocked.')
+
+    # A new ordinary truck load is recognised from the committed Mill save, before printing.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today=datetime.now(ZoneInfo('Asia/Karachi')).date().isoformat()
+    ordinary={'id':'NATIVE-SODA','entity':'BRM','millName':'Fixture Warehouse','soda':'ORDINARY','date':today,
+              'party':'Fixture buyer','product':'Ready Rice','baseVariety':'IRRI-6','riceType':'White',
+              'tons':2,'rate':100,'billingWeightBasis':'NET','loads':[],'pay':[]}
+    source_key='tt35localsales'
+    def save_sources(rows,version):
+        status,d=request('operations.mysql',{'sourceModule':'Mill','key':source_key,'value':json.dumps(rows),'baseVersion':version})
+        assert status==200 and d['ok'],(status,d)
+        return d
+    opening={'id':'EXPORT','entity':'BRM','date':today,'status':'Posted','sourceType':'EXPORT_FIXTURE','lines':[
+        {'account':'4100','debit':0,'credit':10000000},{'account':'1210','debit':10000000,'credit':0}]}
+    advance={'id':'ADV','entity':'BRM','date':today,'status':'Posted','sourceType':'LOCAL_SALE_PAYMENT_APPROVED','lines':[
+        {'account':'2510','debit':0,'credit':100000,'soda':'ORDINARY','party':'Fixture buyer'},{'account':'1110','debit':100000,'credit':0}]}
+    ops.write_text(json.dumps({'revision':1,'values':{source_key:json.dumps([ordinary])},'meta':{source_key:{'version':1}}}))
+    seed({'revision':0,'journals':{'EXPORT':opening,'ADV':advance}})
+    load={'bridgeId':'NEW-LOAD','gatePassRef':'LGP-ORDINARY-1','kg':1000,'weighbridgeGrossKg':1000,'emptyTareKg':25,
+          'date':today,'truck':'ABC-123','printed':False}
+    saved=save_sources([{**ordinary,'loads':[load]}],1)
+    assert saved['localSalesPostings']=={'NEW-LOAD':'Posted'},saved
+    logged=json.loads(books.read_text())
+    sale_journal=next(j for j in logged['journals'].values() if j['sourceType']=='LOCAL_SALE_RECOGNIZED')
+    assert sale_journal['entity']=='BRM' and sale_journal['meta']['automaticRecognition']
+    assert sale_journal['meta']['stockLocation']=='Fixture Warehouse'
+    assert sale_journal['meta']['weighbridgeGrossKg']==1000 and sale_journal['meta']['loadedKg']==975
+    assert balance('4200')==-97500 and balance('2510')==-2500 and balance('1220')==0
+    saved_rows=json.loads(saved['value'])
+    saved_rows[0]['loads'][0]['printed']=True
+    before=books.read_bytes()
+    printed=save_sources(saved_rows,saved['keyVersion'])
+    assert printed['localSalesPostings']=={'NEW-LOAD':'Posted'} and books.read_bytes()==before
+    status,d=request('local_sales_control',{'action':'retry_dispatch','sourceId':'NATIVE-SODA'})
+    assert status==200 and d['localSalesPostings']=={'NEW-LOAD':'Posted'} and books.read_bytes()==before
+    print('PASS BRM warehouse ordinary sale before printing: net billing, gross stock facts, approved advance, replay and no duplicate.')
+
+    # A marker supplied for an unchanged historical truck is discarded. A newly saved
+    # truck above the control threshold remains in Accounts review.
+    legacy={**ordinary,'id':'LEGACY','soda':'LEGACY','loads':[{**load,'bridgeId':'LEGACY-LOAD'}]}
+    another={**ordinary,'id':'REVIEW','soda':'REVIEW','loads':[]}
+    ops.write_text(json.dumps({'revision':1,'values':{source_key:json.dumps([legacy,another])},'meta':{source_key:{'version':1}}}))
+    seed({'revision':0,'journals':{}})
+    marked={**legacy,'loads':[{**legacy['loads'][0],'autoRecognitionRequested':True}]}
+    saved=save_sources([marked,{**another,'loads':[{**load,'bridgeId':'REVIEW-LOAD'}]}],1)
+    assert saved['localSalesPostings']=={'REVIEW-LOAD':'Accounts review required'},saved
+    assert 'autoRecognitionRequested' not in json.loads(saved['value'])[0]['loads'][0]
+    assert json.loads(books.read_text())['journals']=={}
+    status,d=request('local_sales_control',{},query='?entity=BRM',method='GET')
+    assert status==200 and [r['soda'] for r in d['pending']]==['REVIEW'],(status,d)
+    print('PASS historic dispatch ignored, critical-ratio exception still reaches Accounts review.')
+
+    # A by-product loading saved in the mill also posts at gross cargo weight.
+    powder={**sale_source,'id':'POWDER-SODA','soda':'POWDER','date':today,'tons':1,'rate':62,'loads':[],'pay':[]}
+    stock={'id':'POWDER-STOCK','entity':'TTI','millName':'TTI Rice Mills','date':today,
+           'baseVariety':'IRRI-6','riceType':'White','openingStock':True,'byProducts':{'Powder':2000}}
+    load={**load,'bridgeId':'POWDER-LOAD','gatePassRef':'LGP-POWDER','emptyTareKg':0}
+    ops.write_text(json.dumps({'revision':1,'values':{source_key:json.dumps([powder]),'tt32stockadj':json.dumps([stock])},
+                              'meta':{source_key:{'version':1}}}))
+    seed({'revision':0,'journals':{'EXPORT':{**opening,'entity':'TTI'}}})
+    saved=save_sources([{**powder,'loads':[load]}],1)
+    assert saved['localSalesPostings']=={'POWDER-LOAD':'Posted'},saved
+    assert balance('4300')==-62000 and balance('1220')==62000 and balance('1110')==0
+    print('PASS by-product posts from a saved TTI mill load, uses the Powder revenue account and creates no bank receipt.')
