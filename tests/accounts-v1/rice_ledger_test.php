@@ -38,6 +38,16 @@ eq(isset(tt_inv_stock($poolValues,$scope)['B2 — AMT']),true,'Existing company 
 eq(serialize($poolValues),$bytes,'Physical projection does not rewrite sources');
 eq(count(array_filter($physical['rows'],fn($r)=>($r['sourceEntity']??'')==='BRM'))>0,true,'Original company remains traceable');
 echo "PASS physical pooling: same mill/variety/product across companies and brands, distinct varieties/mills, unassigned legacy identity, immutable accounting sources and source-company trace.\n";
+$powder='IRRI-6 White Rice — Powder';
+$localLoad=['id'=>'LOCAL','soda'=>'SODA','entity'=>'BRM','millName'=>'TTI Rice Mills','date'=>'2026-11-01',
+    'product'=>'Powder','baseVariety'=>'IRRI-6','riceType'=>'White','stockSourceName'=>$powder,'loads'=>[['date'=>'2026-11-02','kg'=>18,'weighbridgeGrossKg'=>20,'printed'=>false]]];
+$localStock=static fn(array $sale)=>rl_report(values(['tt30prod'=>$poolRows,'tt35localsales'=>[$sale]]),$scope+['physicalPool'=>true],['movement'=>'Outward']);
+$savedStock=$localStock($localLoad);
+eq(summary($savedStock,$powder)['closingKg'],50.0,'A saved loading deducts Kanta cargo once from its recorded variety');
+$movement=array_values(array_filter($savedStock['rows'],fn($row)=>$row['sourceId']==='LOCAL'));
+eq(array_column($movement,'kg'),[-20.0],'Exactly one physical movement before gate pass printing');
+$localLoad['loads'][0]['printed']=true;$localLoad['closed']=true;$localLoad['approved']=true;
+eq($localStock($localLoad),$savedStock,'Printing, approval and closing do not deduct stock again');
 $opening=$scope+['id'=>'OPENSTOCK-TTI-IRRI6-20260701','date'=>'2026-07-01','openingStock'=>true,'baseVariety'=>'IRRI-6','byProducts'=>['B3'=>5000,'CSR'=>2000,'B2 CSR'=>1000,'Sweeping'=>7000]];
 $legacyWhite=$scope+['id'=>'LW','date'=>'2026-09-01','variety'=>'IRRI-6 White Rice','rows'=>[['product'=>'B3','bags'=>2,'bagWeight'=>50]]];
 $legacyParboil=$scope+['id'=>'LP','date'=>'2026-09-01','baseVariety'=>'IRRI-6','variety'=>'IRRI-6 Parboil Rice','rows'=>[['product'=>'B3','bags'=>4,'bagWeight'=>50]]];

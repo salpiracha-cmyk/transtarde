@@ -84,6 +84,18 @@
     if(label)return label;
     return [name||line.accountName||'Bank',number||id].filter(Boolean).join(' · ');
   };
+  window.TT_LOCAL_SALE_VOUCHER_LINE=(line,journal,masters)=>{
+    const meta=journal.meta||{},source=meta.originalSourceType||journal.sourceType;
+    if(!['LOCAL_SALE_RECOGNIZED','LOCAL_SALE_PAYMENT_APPROVED','LOCAL_SALE_ADVANCE_APPLIED'].includes(source))return null;
+    const code=String(line.account);
+    const account=['1110','1120'].includes(code)?window.TT_VOUCHER_ACCOUNT_LABEL(line,journal,masters)
+      :line.subaccountName||line.accountName||code;
+    const party=['1220','2510'].includes(code)?line.customer||line.counterparty||line.party||meta.party
+      :code==='2120'?line.broker||line.counterparty||meta.broker
+      :code==='2170'?line.counterparty||line.party||line.subledger
+      :'';
+    return {account,party};
+  };
   window.TT_SALARY_SUMMARY_HTML=summary=>{
     if(!summary)return '';const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money=v=>Number(v||0).toLocaleString('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2});
     const rows=[['Total monthly entitlement',summary.entitlement],['Less advance recoveries',summary.advances],['Payments from banks',summary.bank],['Payments from petty cash',summary.cash]];
@@ -132,7 +144,7 @@
     const payroll=/^SALARY_(MONTH_COMPLETED|MONTHLY_ACCRUAL|ALLOCATED_PAYMENT|PAYMENT|BATCH_PAYMENT)$/.test(m.originalSourceType||j.sourceType||'');
     const heading=j.accountingEvent?.recentVoucher===false?String(j.accountingEvent.documentTitle||'Accounting Journal').toUpperCase():payroll?(lines.some(l=>['1110','1120'].includes(String(l.account)))?'SALARY PAYMENT VOUCHER':'SALARY ENTITLEMENT JOURNAL'):!lines.some(l=>['1110','1120'].includes(String(l.account)))?'JOURNAL VOUCHER':transfer?'TRANSFER VOUCHER':receipt?'RECEIPT VOUCHER':m.bankEntryType&&!['PAYMENT','FINANCE_REPAY','FINANCE_MARKUP'].includes(m.bankEntryType)?'BANK VOUCHER':'PAYMENT VOUCHER';
     const bankDetails=lines.filter(l=>String(l.account)==='1110').map(l=>window.TT_VOUCHER_ACCOUNT_LABEL(l,j,options.masters));
-    const party=m.payee||m.paymentRecipient||lines.find(l=>l.paymentRecipient)?.paymentRecipient||(payroll?m.person:'')||m.supplier||m.vendor||m.customer||m.broker||options.party||'';
+    const party=(lines.some(l=>window.TT_LOCAL_SALE_VOUCHER_LINE(l,j,options.masters))?m.party:'')||m.payee||m.paymentRecipient||lines.find(l=>l.paymentRecipient)?.paymentRecipient||(payroll?m.person:'')||m.supplier||m.vendor||m.customer||m.broker||options.party||'';
     const references=[m.chequeNo&&'Cheque '+m.chequeNo,m.chequeDate&&'Cheque date '+m.chequeDate,(m.bankPaymentDate||lines.find(l=>l.bankPaymentDate)?.bankPaymentDate)&&'Online Banking date '+(m.bankPaymentDate||lines.find(l=>l.bankPaymentDate)?.bankPaymentDate),m.bankReference&&m.bankReference!==m.chequeNo&&'Transaction '+m.bankReference,j.reference&&![m.chequeNo,m.bankReference].includes(j.reference)&&'Reference '+j.reference,m.financeReference&&'Finance '+m.financeReference,m.exportReference&&'Export '+m.exportReference].filter(Boolean);
     const paymentInfo=compact?lines.filter(l=>String(l.account)==='1110'&&Number(l.credit)>0).flatMap(l=>{
       const source=(m.sources||[]).find(s=>s.bankAccountId===l.bankAccountId&&s.reference===(l.chequeNo||l.bankReference));
@@ -146,7 +158,7 @@
     }):[];
     const voucherRefs=paymentInfo.length?[j.reference&&'Reference '+j.reference,m.financeReference&&'Finance '+m.financeReference,m.exportReference&&'Export '+m.exportReference].filter(Boolean):references;
     const info=[payroll&&['Salary month',m.month||m.salarySummary?.month||''],payroll&&bankDetails.length&&['Paid from',bankDetails.join(' · ')],party&&[j.accountingEvent?.recentVoucher===false?'Party / allocation':receipt?'Received from':'Paid to',party],!bankDetails.length&&lines.some(l=>l.account==='1120')&&['Pay from','Cash / Petty Cash'],...paymentInfo,voucherRefs.length&&['Reference',voucherRefs.join(' · ')],m.bankPaymentMethod&&['Method',m.bankPaymentMethod.replaceAll('_',' ')],j.entity!=='TG'&&m.currency&&m.currency!==base&&['Bank amount',m.currency+' '+money(m.amountNative||m.netPayment||0)+' · Rate '+(m.exchangeRate||'')]].filter(Boolean);
-    const accountRows=lines.map(l=>{let detail=[l.person||l.party||l.counterparty||l.subledger||'',l.expensePurpose||l.allocationPurpose||l.subaccountName||''].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ');if(detail===party)detail='';detail=paymentInfo.length&&String(l.account)==='1110'?detail:[detail,l.chequeNo&&'Cheque '+l.chequeNo,l.bankPaymentMethod==='ONLINE_BANKING'&&l.bankReference&&'Online reference '+l.bankReference,l.chequeDate&&'Cheque date '+(window.TT_DATE?.display(l.chequeDate)||l.chequeDate),l.bankPaymentDate&&'Payment date '+(window.TT_DATE?.display(l.bankPaymentDate)||l.bankPaymentDate)].filter(Boolean).join(' · ');const n=j.entity==='TG'?window.TT_VOUCHER_NATIVE_LINE(j,l):l,amount=v=>n.unavailable?'Unavailable':v?(j.entity==='TG'?escape(n.currency)+' ':'')+money(v):'—';return `<tr><td>${escape(window.TT_VOUCHER_ACCOUNT_LABEL(l,j,options.masters))}${detail?'<small>'+escape(detail)+'</small>':''}</td><td class="amount">${amount(n.debit)}</td><td class="amount">${amount(n.credit)}</td></tr>`;}).join('');
+    const accountRows=lines.map(l=>{const local=window.TT_LOCAL_SALE_VOUCHER_LINE(l,j,options.masters);let detail=[l.person||l.party||l.counterparty||l.subledger||'',l.expensePurpose||l.allocationPurpose||l.subaccountName||''].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ');if(local)detail=local.party||'';else if(detail===party)detail='';detail=paymentInfo.length&&String(l.account)==='1110'?detail:[detail,l.chequeNo&&'Cheque '+l.chequeNo,l.bankPaymentMethod==='ONLINE_BANKING'&&l.bankReference&&'Online reference '+l.bankReference,l.chequeDate&&'Cheque date '+(window.TT_DATE?.display(l.chequeDate)||l.chequeDate),l.bankPaymentDate&&'Payment date '+(window.TT_DATE?.display(l.bankPaymentDate)||l.bankPaymentDate)].filter(Boolean).join(' · ');const n=j.entity==='TG'?window.TT_VOUCHER_NATIVE_LINE(j,l):l,amount=v=>n.unavailable?'Unavailable':v?(j.entity==='TG'?escape(n.currency)+' ':'')+money(v):'—';return `<tr><td>${escape(local?.account||window.TT_VOUCHER_ACCOUNT_LABEL(l,j,options.masters))}${detail?'<small>'+escape(detail)+'</small>':''}</td><td class="amount">${amount(n.debit)}</td><td class="amount">${amount(n.credit)}</td></tr>`;}).join('');
     const nativeTotals=new Map();if(j.entity==='TG')for(const l of lines){const n=window.TT_VOUCHER_NATIVE_LINE(j,l);if(n.unavailable)continue;const t=nativeTotals.get(n.currency)||{debit:0,credit:0};t.debit+=n.debit;t.credit+=n.credit;nativeTotals.set(n.currency,t);}
     const totalsHtml=j.entity==='TG'?[...nativeTotals].map(([c,t])=>`<tr><td>Total ${escape(c)}</td><td class="amount">${escape(c)} ${money(t.debit)}</td><td class="amount">${escape(c)} ${money(t.credit)}</td></tr>`).join(''):`<tr><td>Total</td><td class="amount">${money(lines.reduce((n,l)=>n+Number(l.debit||0),0))}</td><td class="amount">${money(lines.reduce((n,l)=>n+Number(l.credit||0),0))}</td></tr>`;
     const allocations=m.allocations||options.allocations||[];
