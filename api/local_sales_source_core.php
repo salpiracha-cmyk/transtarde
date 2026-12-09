@@ -12,7 +12,7 @@ function lsc_payment_candidates(array $values,array $books): array {
     $out=(array)($books['localSalesPaymentCandidates']??[]);$current=[];
     foreach(tt_inv_rows($values,'tt35localsales') as $sale){
         if(!tt_inv_is_byproduct((string)($sale['product']??''))||!empty($sale['cancelled']))continue;
-        $entity=strtoupper((string)($sale['accountEntity']??$sale['entity']??''));$soda=(string)($sale['soda']??'');
+        $entity=strtoupper(trim((string)($sale['accountEntity']??''))?:trim((string)($sale['entity']??'')));$soda=(string)($sale['soda']??'');
         if(!in_array($entity,['TTI','BRM'],true)||$soda===''||trim((string)($sale['party']??''))==='')continue;
         foreach((array)($sale['pay']??[]) as $index=>$p){
             $amount=round((float)($p['amount']??0),2);$type=(string)($p['type']??'');
@@ -23,7 +23,7 @@ function lsc_payment_candidates(array $values,array $books): array {
             if(isset($current[$id]))throw new DomainException('Duplicate saved Local Sale receipt identity. Review '.$soda.'.');
             $c=['id'=>$id,'entity'=>$entity,'sourceKey'=>$sourceKey,'soda'=>$soda,'party'=>$sale['party']??'',
                 'broker'=>$sale['broker']??'','product'=>$sale['product'],'sourceDerived'=>true,'byProductSale'=>true,
-                'stockLocation'=>$sale['millName']??$sale['mill']??'TTI Rice Mills','paymentDate'=>$p['date']??'',
+                'stockLocation'=>$sale['millName']??$sale['locationName']??$sale['mill']??'TTI Rice Mills','paymentDate'=>$p['date']??'',
                 'amount'=>$amount,'paymentType'=>$type,'reference'=>$p['where']??'','bankAccountId'=>$p['bankAccountId']??'',
                 'sourceSoda'=>$p['sourceSoda']??'','sourceProduct'=>$p['sourceProduct']??'','sourceParty'=>$p['sourceParty']??'',
                 'status'=>$type==='Third-Party Account'?'Needs Settlement Details':'Pending Accounts Approval',
@@ -51,29 +51,34 @@ function lsc_payment_candidates(array $values,array $books): array {
 function lsc_source_candidates(array $values,array $books): array {
     $out=[];
     foreach(tt_inv_rows($values,'tt35localsales') as $sale){
-        if(!tt_inv_is_byproduct((string)($sale['product']??''))||!empty($sale['cancelled']))continue;
-        $entity=strtoupper((string)($sale['accountEntity']??$sale['entity']??''));
+        if(!empty($sale['cancelled'])||!empty($sale['exporterDealId'])||!empty($sale['directorsDealId']))continue;
+        $byProduct=tt_inv_is_byproduct((string)($sale['product']??''));
+        $entity=strtoupper(trim((string)($sale['accountEntity']??''))?:trim((string)($sale['entity']??'')));
         $soda=trim((string)($sale['soda']??''));$sourceId=(string)($sale['id']??$soda);
         if(!in_array($entity,['TTI','BRM'],true)||$soda===''||trim((string)($sale['party']??''))==='')continue;
         foreach((array)($sale['loads']??[]) as $index=>$load){
-            $kg=round(tt_inv_cargo_kg($load,'local'),3);$rate=round((float)($sale['rate']??0),4);
+            $automatic=!empty($load['autoRecognitionRequested']);
+            if(!$byProduct&&!$automatic)continue;
+            $gross=round(tt_inv_cargo_kg($load,'local'),3);
+            $tare=round((float)($load['emptyTareKg']??0),3);
+            $basis=(string)($sale['billingWeightBasis']??'GROSS');
+            $kg=$byProduct||$basis==='GROSS'?$gross:round($gross-$tare,3);
+            $rate=round((float)($sale['rate']??0),4);
             $date=(string)($load['date']??'');
-            if($kg<=0||$rate<=0||!mr_valid_date($date))continue;
+            if($kg<=0||$rate<=0||!mr_valid_date($date)||$tare<0||$tare>=$gross||!in_array($basis,['GROSS','NET'],true))continue;
             $loadId=(string)($load['bridgeId']??'');
             // Old committed dispatches may predate stable loading identities.
             if($loadId==='')$loadId='SAVED-'.$sourceId.'-'.$index;
             $sourceKey='LOCAL|'.$soda.'|'.$loadId;$id=$entity.'|LOCAL_SALE|'.$sourceKey;
             $c=array_intersect_key($sale,array_flip(['party','broker','product','productIdentityCode','baseVariety','riceType','productStage','displayName']));
             $c=array_replace($c,['id'=>$id,'entity'=>$entity,'sourceKey'=>$sourceKey,'soda'=>$soda,
-                'sourceId'=>$sourceId,'sourceLoadId'=>$loadId,'byProductSale'=>true,'sourceDerived'=>true,
+                'sourceId'=>$sourceId,'sourceLoadId'=>$loadId,'byProductSale'=>$byProduct,'sourceDerived'=>true,'autoRecognitionRequested'=>$automatic,
                 'saleDate'=>$date,'loadedKg'=>$kg,'ratePerKg'=>$rate,'amount'=>round($kg*$rate,2),
                 'bags'=>(float)($load['bags']??0),'truck'=>(string)($load['truck']??''),
-                'gatePass'=>(string)($load['gatePassRef']??''),'stockLocation'=>(string)($sale['millName']??$sale['mill']??'TTI Rice Mills'),
+                'gatePass'=>(string)($load['gatePassRef']??''),'stockLocation'=>(string)($sale['millName']??$sale['locationName']??$sale['mill']??'TTI Rice Mills'),
                 'stockReference'=>(string)($sale['stockSourceName']??$sale['product']),
-                'billingWeightBasis'=>(string)($sale['billingWeightBasis']??'GROSS'),
-                'weighbridgeGrossKg'=>(float)($load['weighbridgeGrossKg']??$load['kg']??0),
-                'emptyTareKg'=>(float)($load['emptyTareKg']??0),'netLoadedKg'=>$kg,
-                'quantityBasis'=>!empty($sale['byProductSale'])?'KANTA':'SUBMITTED_WEIGHT',
+                'billingWeightBasis'=>$basis,'weighbridgeGrossKg'=>$gross,'emptyTareKg'=>$tare,'netLoadedKg'=>round($gross-$tare,3),
+                'quantityBasis'=>$byProduct?'KANTA':($basis==='NET'?'WEIGHBRIDGE_NET':'WEIGHBRIDGE_GROSS'),
                 'status'=>'Pending Accounts Approval','journalId'=>null,'sellingBrokeryAmount'=>0,
                 'createdAt'=>(string)($sale['time']??$date),'createdBy'=>(string)($sale['doneBy']??'Mill'),
                 'costStatus'=>'Management costing is reporting only; physical stock follows the saved loading.']);
@@ -115,7 +120,12 @@ function lsc_candidates(array $values,array $books): array {
         }
         // Unknown historical postings require review, never a guessed second sale.
         foreach((array)($books['journals']??[]) as $j){
-            if(($j['status']??'')!=='Posted'||($j['entity']??'')!==$c['entity']||($j['sourceType']??'')!=='LOCAL_SALE_RECOGNIZED'||($j['meta']['soda']??'')!==$c['soda'])continue;
+            if(($j['status']??'')!=='Posted'||($j['sourceType']??'')!=='LOCAL_SALE_RECOGNIZED')continue;
+            if(($j['entity']??'')!==$c['entity']){
+                if(($j['meta']['sourceKey']??'')===$c['sourceKey'])$c['reviewHold']='This loading has a sale in another company. Reconcile the company before posting.';
+                continue;
+            }
+            if(($j['meta']['soda']??'')!==$c['soda'])continue;
             $linked=$books['localSalesCandidates'][$j['meta']['localSaleCandidateId']??'']??null;
             if(!$linked||($linked['journalId']??'')!==($j['id']??''))$c['reviewHold']='A historical sale posting needs reconciliation before this loading can be approved.';
         }
@@ -178,6 +188,47 @@ function lsc_control_allocations(array $books,string $entity,string $soda,float 
     if($amount>.005)throw new DomainException('The buyer balance changed. Reopen the saved sale.');
     return $out;
 }
+/** Record new dispatches for recognition as part of the operational commit. */
+function lsc_mark_dispatches(string $before,string $after,array $user): string {
+    $prior=array_column(tt_inv_rows(['tt35localsales'=>$before?:'[]'],'tt35localsales'),null,'id');
+    $rows=tt_inv_rows(['tt35localsales'=>$after],'tt35localsales');
+    foreach($rows as &$sale){
+        if(!isset($sale['loads'])||!is_array($sale['loads']))continue;
+        $previous=(array)($prior[(string)($sale['id']??'')]['loads']??[]);
+        $oldLoads=array_column($previous,null,'bridgeId');
+        foreach($sale['loads'] as $index=>&$load){
+            $id=(string)($load['bridgeId']??'');
+            unset($load['autoRecognitionRequested']);
+            $old=$oldLoads[$id]??null;
+            if($old===null&&isset($previous[$index])&&empty($previous[$index]['bridgeId']))$old=$previous[$index];
+            if($old!==null){
+                if(!empty($old['autoRecognitionRequested']))$load['autoRecognitionRequested']=true;
+                continue;
+            }
+            $entity=strtoupper(trim((string)($sale['accountEntity']??''))?:trim((string)($sale['entity']??'')));
+            if($id!==''&&empty($sale['cancelled'])&&empty($sale['exporterDealId'])&&empty($sale['directorsDealId'])
+                &&in_array($entity,['TTI','BRM'],true)
+                &&tt_user_can_module_action($user,'Mill','local','Create')
+                &&tt_user_business_entity($user,$entity,'Create')){
+                $gross=tt_inv_cargo_kg($load,'local');
+                $tare=(float)($load['emptyTareKg']??0);
+                $rate=(float)($sale['rate']??0);
+                $basis=(string)($sale['billingWeightBasis']??'GROSS');
+                if(!mr_valid_date((string)($load['date']??''))||trim((string)($load['truck']??''))===''
+                    ||trim((string)($sale['party']??''))===''||trim((string)($sale['product']??''))===''
+                    ||!is_finite($gross)||!is_finite($tare)||!is_finite($rate)||$gross<=0||$tare<0||$tare>=$gross
+                    ||!in_array($basis,['GROSS','NET'],true)||round(($basis==='GROSS'?$gross:$gross-$tare)*$rate,2)<=0){
+                    throw new DomainException('Enter valid loading, billable weight, buyer, product and rate details before saving.');
+                }
+                $load['autoRecognitionRequested']=true;
+            }
+        }
+        unset($load);
+    }
+    unset($sale);
+    return tt_inv_json($rows);
+}
+
 /** Hold the Accounts read lock until the operational commit/rollback finishes.
  * Nonblocking acquisition avoids reversing the source-before-Accounts lock order.
  */

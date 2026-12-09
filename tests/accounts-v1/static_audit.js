@@ -24,7 +24,7 @@ assert.match(localSales,/WEIGHBRIDGE_GROSS/,'Local Sales must retain the selecte
 assert.match(localSales,/WEIGHBRIDGE_NET/,'Local Sales must mark weighbridge-net quantity basis');
 assert.match(localSales,/!ls_module_write\(\$user,'Mill'\)&&!ls_module_write\(\$user,'Accounts'\)/,'Local Sales candidates must be queueable from Mill or Accounts');
 assert.match(localSales,/\$amount=\$rate>0&&\$kg>0\?round\(\$kg\*\$rate,2\)/,'Local Sales amount must be calculated from net weighbridge weight and rate when available');
-assert.match(localSales,/'quantityBasis'=>\$c\['quantityBasis'\]/,'Approved Local Sales journal must retain quantity basis metadata');
+assert.match(read('api/local_sales_posting_core.php'),/'quantityBasis'=>\$c\['quantityBasis'\]/,'Approved Local Sales journal must retain quantity basis metadata');
 assert.match(baseHtml,/const jvEntity=\$\('#jvEntity'\);if\(jvEntity\)jvEntity\.value=/);assert.match(runtime,/NativeMutationObserver/);assert.match(runtime,/settleAccountsHome/);assert.match(runtime,/COALESCE_MS = 80/);assert.match(runtime,/observerCoalescing: true/);
 assert.doesNotMatch(index,/href="logout\.php"[^>]*>[^⏻]*Logout/i);
 console.log('Accounts V1 static control audit passed.');

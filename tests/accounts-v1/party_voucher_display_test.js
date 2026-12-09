@@ -26,6 +26,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require
  assert.equal(label({account:'1140',accountName:'Input VAT',counterparty:'Auditor'}, {entity:'TG',meta:{directExpense:true,payee:'Auditor'}}),'VAT','VAT must not inherit recipient name');
  assert.equal(w.TT_VOUCHER_NATIVE_LINE({entity:'TG'},{account:'1110',currency:'AED',credit:3890,bankCredit:389000}).credit,3890,'Legacy AED bank metadata must agree with ledger');
  w.TT_POST_CONFIRMATION.showJournal(j);let text=w.document.querySelector('#tt-post-confirmation').textContent;assert(text.includes('Fixture Freight'));assert(text.includes('Fixture Bank · 123456'));assert(!text.includes('Transport / Freight Payables'));assert(text.includes(j.publicPostId));w.TT_POST_CONFIRMATION.dismiss();
+ const local={id:'local',entity:'TTI',date:'2026-12-07',sourceType:'LOCAL_SALE_RECOGNIZED',meta:{party:'Fixture Buyer',broker:'Fixture Broker'},lines:[
+  {account:'1220',accountName:'Local Sale Receivables',party:'Fixture Buyer',broker:'Fixture Broker',debit:397234},
+  {account:'4300',accountName:'By-product Sales',subaccountName:'Powder Sales',party:'Fixture Buyer',credit:397234},
+  {account:'2120',accountName:'Broker Payables',broker:'Fixture Broker',party:'Fixture Buyer',credit:500}
+ ]};
+ w.TT_POST_CONFIRMATION.showJournal(local);
+ const localRows=[...w.document.querySelectorAll('#tt-post-confirmation tbody tr')].map(row=>row.cells[0].textContent);
+ assert.deepEqual(localRows,['Local Sale ReceivablesFixture Buyer','Powder Sales','Broker PayablesFixture Broker']);
+ w.TT_POST_CONFIRMATION.dismiss();
+ const localPrinted=new JSDOM(w.TT_VOUCHER_HTML(local)).window.document.body.textContent;
+ assert.match(localPrinted,/Local Sale ReceivablesFixture Buyer/);assert.match(localPrinted,/Broker PayablesFixture Broker/);
  const review=w.TT_POST_CONFIRMATION.review(j);text=w.document.querySelector('[data-review-cancel]').closest('section').textContent;assert(text.includes('Fixture Freight'));assert(text.includes('Fixture Bank · 123456'));assert(!text.includes('Transport / Freight Payables'));w.document.querySelector('[data-review-cancel]').click();assert.equal(await review,false);
  const voucher=new JSDOM(w.TT_VOUCHER_HTML(j)).window.document;assert.match(voucher.querySelector('.entry').textContent,/Fixture Freight/);assert(!voucher.querySelector('.entry').textContent.includes('Transport / Freight Payables'));assert(voucher.body.textContent.includes(j.publicPostId));assert.equal(JSON.stringify(j),before,'Historical display must not mutate accounting data');d.window.close();console.log('PASS party-first historical/saved/green-review/printed voucher, distinct people and bank/cash sources, unknown historical fallback and immutable journals');
 })().catch(e=>{console.error(e);process.exitCode=1});

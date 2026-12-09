@@ -18,7 +18,8 @@
   "controls": {
     "separateFromExportSales": true,
     "productOrByProductRequired": true,
-    "accountsApprovalRequired": true,
+    "accountsApprovalRequiredForExceptions": true,
+    "recogniseRoutineSalesFromSavedMillDispatch": true,
     "millCanPostLedger": false,
     "warningAtOrAbovePercent": 4.8,
     "criticalAlarmAtOrAbovePercent": 5.0,

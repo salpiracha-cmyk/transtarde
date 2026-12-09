@@ -171,6 +171,45 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
         status,tg_posts=get(entity='ALL',category='other',account='POSTS',registerEntity='TG');assert status==200 and tg_posts['currency']=='AED' and all(row['entity']=='TG' for row in tg_posts['rows'])
         assert get(entity='ALL',category='other',account='POSTS',registerEntity='BRM')[0]==403
         status,post_csv=get(entity='ALL',category='other',account='POSTS',format='csv');assert status==200 and 'Book currency' in post_csv and 'USD' in post_csv and 'PKR' in post_csv and 'Subtotal' in post_csv and 'SECRET BRM' not in post_csv
+        sample=json.loads(original)
+        buyer_name, broker_name = 'Fixture Powder Buyer', 'Fixture Powder Broker'
+        payment, sale, application, mismatched = ('POST-2026-00021','POST-2026-00022','POST-2026-00023','POST-2026-00024')
+        prior_sale, prior_payment, prior_application = ('POST-2026-00025','POST-2026-00026','POST-2026-00027')
+        sample['journals'].update({
+            prior_sale: journal(prior_sale,'2026-11-12',[
+                line('1220',debit=222704,party=buyer_name,broker=broker_name),line('4300',credit=222704)],sourceType='LOCAL_SALE_RECOGNIZED'),
+            prior_payment: journal(prior_payment,'2026-11-13',[
+                line('2510',credit=222704,party=buyer_name),line('1110',debit=222704)],sourceType='LOCAL_SALE_PAYMENT_APPROVED'),
+            prior_application: journal(prior_application,'2026-11-13',[
+                line('2510',debit=222704,party=buyer_name),line('1220',credit=222704,party=buyer_name)],sourceType='LOCAL_SALE_ADVANCE_APPLIED'),
+            payment: journal(payment,'2026-12-07',[
+                line('2510',credit=400000,party=buyer_name),line('1110',debit=400000)],sourceType='LOCAL_SALE_PAYMENT_APPROVED'),
+            sale: journal(sale,'2026-12-07',[
+                line('1220',debit=397234,counterparty=buyer_name,broker=broker_name),line('4300',credit=397234),
+                line('5600',debit=500),line('2120',credit=500,broker=broker_name,party=buyer_name)],
+                sourceType='LOCAL_SALE_RECOGNIZED',meta={'party':buyer_name,'broker':broker_name}),
+            application: journal(application,'2026-12-08',[
+                line('2510',debit=397234,party=buyer_name),line('1220',credit=397234,party=buyer_name)],sourceType='LOCAL_SALE_ADVANCE_APPLIED'),
+            mismatched: journal(mismatched,'2026-12-09',[
+                line('2510',debit=15,party=buyer_name),line('1220',credit=15,party='Different Buyer')],sourceType='LOCAL_SALE_ADVANCE_APPLIED'),
+        })
+        before=path.read_bytes()
+        path.write_text(json.dumps(sample))
+        local_period={'from_':'2026-12-01','to':'2026-12-08'}
+        status,statement=get(party=buyer_name,**local_period)
+        assert status==200 and statement['closing']==-2766,statement
+        assert {row['voucher'] for row in statement['rows']}=={payment,sale},statement
+        first_period=get(party=buyer_name,from_='2026-11-13',to='2026-11-30')[1]
+        assert first_period['opening']==222704 and first_period['closing']==0,first_period
+        status,broker=get(party=broker_name,**local_period)
+        assert status==200 and broker['closing']==-500 and len(broker['rows'])==1,broker
+        assert application not in get(party=buyer_name,format='csv',**local_period)[1]
+        registered={row['voucher']:row['party'] for row in get(category='other',account='POSTS',**local_period)[1]['rows']}
+        assert registered[sale]==registered[application]==buyer_name,registered
+        assert any(row['voucher']==application for row in get(category='other',account='2510',**local_period)[1]['rows'])
+        assert any(row['voucher']==mismatched for row in get(party=buyer_name,from_='2026-12-01',to='2026-12-09')[1]['rows'])
+        assert path.read_bytes()==json.dumps(sample).encode()
+        path.write_bytes(before)
         assert get(denyModule='1')[0]==403
         assert get(party='ACME Rice',account='2110')[0]==422
         assert get(from_='2026-08-01',to='2026-07-01')[0]==422

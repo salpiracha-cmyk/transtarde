@@ -45,9 +45,43 @@ function alb_party_name(array $row): string {
     }
     return '';
 }
+/** Buyer lines can retain a broker for the same Soda's commission. */
+function alb_local_buyer(array $line,array $meta): string {
+    foreach([$line,$meta] as $fields)foreach(['customer','counterparty','party'] as $field){
+        $name=trim((string)($fields[$field]??''));
+        if($name!=='')return $name;
+    }
+    return '';
+}
+function alb_local_source(string $sourceType): bool {
+    return in_array($sourceType,['LOCAL_SALE_RECOGNIZED','LOCAL_SALE_PAYMENT_APPROVED','LOCAL_SALE_ADVANCE_APPLIED'],true);
+}
+/** Hide only an application that has no net effect for any buyer. */
+function alb_neutral_local_application(array $journal,array $meta,array $partyNames): bool {
+    $net=[];$controls=[];
+    foreach((array)($journal['lines']??[]) as $line){
+        $account=(string)($line['account']??'');
+        if(!in_array($account,['1220','2510'],true))return false;
+        $buyer=alb_local_buyer($line,$meta);
+        if($buyer==='')return false;
+        $key=alb_party_key($partyNames[$buyer]??$partyNames[alb_party_key($buyer)]??$buyer);
+        $net[$key]=($net[$key]??0)+(int)round(100*(float)($line['debit']??0))-(int)round(100*(float)($line['credit']??0));
+        $controls[$account]=true;
+    }
+    return count($controls)===2&&array_sum(array_map('abs',$net))===0;
+}
 /** Resolve register headings from the linked business source without rewriting journals. */
 function alb_register_party(array $store,array $journal): string {
     $meta=(array)($journal['meta']??[]);$entity=(string)($journal['entity']??'');
+    if(alb_local_source((string)($meta['originalSourceType']??$journal['sourceType']??''))){
+        $buyers=[];
+        foreach((array)($journal['lines']??[]) as $line){
+            if(!in_array((string)($line['account']??''),['1220','2510'],true))continue;
+            $name=alb_local_buyer($line,$meta);
+            if($name!=='')$buyers[alb_party_key($name)]=$name;
+        }
+        if($buyers)return implode(' · ',array_values($buyers));
+    }
     $pick=static function(array $row):string {foreach(['payee','supplier','customer','brokerName','broker','counterparty','party','vendor','person'] as $key){$name=trim((string)($row[$key]??''));if($name!=='')return $name;}return '';};
     $sources=[$meta,...(array)($journal['lines']??[])];
     foreach($sources as $fields){
@@ -290,6 +324,12 @@ foreach($journals as $journal){
         }else $rows[]=$registerRow;
         continue;
     }
+    $meta=(array)($journal['meta']??[]);
+    $original=(array)($store['journals'][$journal['reversalOf']??'']??[]);
+    $sourceType=(string)($meta['originalSourceType']??$original['sourceType']??$journal['sourceType']??'');
+    $localSales=alb_local_source($sourceType);
+    $buyerMeta=$meta+(array)($original['meta']??[]);
+    if($category==='party'&&$sourceType==='LOCAL_SALE_ADVANCE_APPLIED'&&alb_neutral_local_application($journal,$buyerMeta,$partyNames))continue;
     foreach(slg_lines($store,$journal,$partyMasters) as $line){
         if(!empty($journal['meta']['deletedFromBooks']))continue;
         if($homeLedger||$familyStatement)continue;
@@ -306,7 +346,6 @@ foreach($journals as $journal){
         if(($payrollId!==''||$directorGroup!=='')&&(!isset($payrollIds[(string)($line['salaryMasterId']??$journal['meta']['salaryMasterId']??'')])||!in_array($code,['1230','2140','2230'],true)))continue;
         if($account!==''&&$salaryCostCategory===''&&$payrollId===''&&$directorGroup===''&&$bankId===''&&$cashId===''&&$subaccountId===''&&$headId===''&&!$serviceAccount&&$code!==$account)continue;
         $lineParty=trim((string)($line['supplier']??$line['broker']??$line['customer']??$line['counterparty']??$line['party']??''));
-        $meta=(array)($journal['meta']??[]);
         $candidateId=(string)($line['candidateId']??$line['sourceCandidateId']??$meta['candidateId']??'');
         $candidate=(array)($store['exportCandidates'][$candidateId]??[]);
         // Allocation-level identity takes precedence over the remitter on a multi-buyer receipt.
@@ -324,9 +363,11 @@ foreach($journals as $journal){
         $outsideAccrual=$code==='2210'&&in_array($journal['sourceType']??'',['EX_MILL_PURCHASE_LIABILITY','EX_MILL_LIFTING_REVERSAL'],true)&&($meta['shipmentId']??'')!=='';
         $supplierAccount=in_array($code,['2110','2120','2130','2140','2190','1250','2500'],true);
         $customerAccount=in_array($code,['1210','1220','2160','2510'],true);
+        $localBuyer=$localSales&&in_array($code,['1220','2510'],true)?alb_local_buyer($line,$buyerMeta):'';
+        if($localBuyer!=='')$lineParty=$localBuyer;
         if($category==='party'){
             if(!isset($partyAccounts[$code]))continue;
-            $explicitParty=alb_party_name($line);
+            $explicitParty=$localBuyer?:alb_party_name($line);
             if($code==='2210'&&($outsideAccrual||($meta['originalSourceType']??$journal['sourceType']??'')==='COMMODITY_BILL_VERIFIED')){
                 $explicitParty=alv_exmill_grni_party($store,$journal)?:$explicitParty;
             }

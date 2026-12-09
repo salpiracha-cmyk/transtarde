@@ -809,16 +809,17 @@ async function saveLoad(){
  let rec={...(old?.id?{id:old.id}:{}),truck:t,...(container?{container}:{}),date:loadDate.value,kg:q,weighbridgeGrossKg:q,emptyTareKg:tare,bags:+loadBags.value||0,remarks:remarks.value.trim(),printed:false};
  rec.bridgeId=old?.bridgeId||(&#x27;LSL-&#x27;+crypto.randomUUID());rec.gatePassRef=old?.gatePassRef||(&#x27;LGP-&#x27;+sel.soda+&#x27;-&#x27;+(editLoadIndex===null?sel.loads.length+1:editLoadIndex+1));
  if(editLoadIndex===null)draft.loads.push(rec);else{rec.printed=old.printed;draft.loads[editLoadIndex]=rec;}
- if(!await commitLocalSale(draft,before))return;editLoadIndex=null;
+ const saved=await commitLocalSale(draft,before);if(!saved)return;editLoadIndex=null;
  truck.value=&#x27;&#x27;;loadContainer.value=&#x27;&#x27;;loadDate.value=today();loadKg.value=&#x27;&#x27;;loadBags.value=&#x27;&#x27;;loadTareKg.value=&#x27;&#x27;;remarks.value=&#x27;&#x27;;
  loadEntryTitle.textContent=&#x27;Add Loading&#x27;;
  cancelLoadEditBtn.classList.add(&#x27;hidden&#x27;);
  refresh();
- if(loaded(sel)&gt;total(sel)){
-   toastMsg(&#x27;Loading saved — Excess Quantity Loaded&#x27;);
- }else{
-   toastMsg(&#x27;Loading saved&#x27;);
- }
+ const status=saved.localSalesPostings?.[rec.bridgeId];
+ if(status===&#x27;Posted&#x27;)toastMsg(&#x27;Loading saved and sale posted&#x27;);
+ else if(status)localSaleErrorMessage(&#x27;Loading saved. &#x27;+status+&#x27;.&#x27;);
+ else if(saved.loads.some(x=&gt;x.bridgeId===rec.bridgeId&amp;&amp;x.autoRecognitionRequested))
+   localSaleErrorMessage(&#x27;Loading saved. Use Check Sale Posting to confirm the Accounts entry.&#x27;);
+ else toastMsg(loaded(sel)&gt;total(sel)?&#x27;Loading saved — Excess Quantity Loaded&#x27;:&#x27;Loading saved&#x27;);
 }
 
 function editLoad(i){
@@ -830,7 +831,20 @@ function cancelLoadEdit(){editLoadIndex=null;truck.value=&#x27;&#x27;;loadContai
 
 function renderLoads(){
  if(!sel)return;
- savedLoads.innerHTML=sel.loads.length?`&lt;div class=&quot;card&quot; style=&quot;margin-top:12px&quot;&gt;&lt;h3&gt;Saved Loading Details&lt;/h3&gt;&lt;table class=&quot;local-detail-table&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;#&lt;/th&gt;&lt;th&gt;Date&lt;/th&gt;&lt;th&gt;Truck&lt;/th&gt;&lt;th&gt;Container&lt;/th&gt;&lt;th&gt;Loaded Kg&lt;/th&gt;&lt;th&gt;Remarks&lt;/th&gt;&lt;th&gt;Gate Pass&lt;/th&gt;&lt;th&gt;Edit&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;${sel.loads.map((x,i)=&gt;`&lt;tr&gt;&lt;td data-label=&quot;#&quot;&gt;${i+1}&lt;/td&gt;&lt;td data-label=&quot;Date&quot;&gt;${escHtml(x.date)}&lt;/td&gt;&lt;td data-label=&quot;Truck&quot;&gt;${escHtml(x.truck)}&lt;/td&gt;&lt;td data-label=&quot;Container&quot;&gt;${escHtml(x.container||&#x27;—&#x27;)}&lt;/td&gt;&lt;td data-label=&quot;Loaded kg&quot;&gt;${escHtml(x.kg.toLocaleString())}&lt;/td&gt;&lt;td data-label=&quot;Remarks&quot;&gt;${escHtml(x.remarks||&#x27;—&#x27;)}&lt;/td&gt;&lt;td data-label=&quot;Gate pass&quot;&gt;&lt;button class=&quot;${x.printed?&#x27;sec&#x27;:&#x27;&#x27;}&quot; onclick=&quot;gate(${i})&quot;&gt;${x.printed?&#x27;Reprint Gate Pass&#x27;:&#x27;Print Gate Pass&#x27;}&lt;/button&gt;${x.printed?&#x27; &lt;span class=&quot;badge&quot;&gt;Printed&lt;/span&gt;&#x27;:&#x27;&#x27;}&lt;/td&gt;&lt;td data-label=&quot;Edit&quot;&gt;${sel.closed?&#x27;Locked&#x27;:`&lt;button class=&quot;sec&quot; onclick=&quot;editLoad(${i})&quot;&gt;Edit&lt;/button&gt;`}&lt;/td&gt;&lt;/tr&gt;`).join(&#x27;&#x27;)}&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;`:&#x27;&#x27;;
+ savedLoads.innerHTML=sel.loads.length?`&lt;div class=&quot;card&quot; style=&quot;margin-top:12px&quot;&gt;&lt;h3&gt;Saved Loading Details&lt;/h3&gt;${sel.loads.some(x=&gt;x.autoRecognitionRequested)?`&lt;button type=&quot;button&quot; class=&quot;sec&quot; onclick=&quot;checkLocalSalePosting(this)&quot;&gt;Check Sale Posting&lt;/button&gt;`:&#x27;&#x27;}&lt;table class=&quot;local-detail-table&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;#&lt;/th&gt;&lt;th&gt;Date&lt;/th&gt;&lt;th&gt;Truck&lt;/th&gt;&lt;th&gt;Container&lt;/th&gt;&lt;th&gt;Loaded Kg&lt;/th&gt;&lt;th&gt;Remarks&lt;/th&gt;&lt;th&gt;Gate Pass&lt;/th&gt;&lt;th&gt;Edit&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;${sel.loads.map((x,i)=&gt;`&lt;tr&gt;&lt;td data-label=&quot;#&quot;&gt;${i+1}&lt;/td&gt;&lt;td data-label=&quot;Date&quot;&gt;${escHtml(x.date)}&lt;/td&gt;&lt;td data-label=&quot;Truck&quot;&gt;${escHtml(x.truck)}&lt;/td&gt;&lt;td data-label=&quot;Container&quot;&gt;${escHtml(x.container||&#x27;—&#x27;)}&lt;/td&gt;&lt;td data-label=&quot;Loaded kg&quot;&gt;${escHtml(x.kg.toLocaleString())}&lt;/td&gt;&lt;td data-label=&quot;Remarks&quot;&gt;${escHtml(x.remarks||&#x27;—&#x27;)}&lt;/td&gt;&lt;td data-label=&quot;Gate pass&quot;&gt;&lt;button class=&quot;${x.printed?&#x27;sec&#x27;:&#x27;&#x27;}&quot; onclick=&quot;gate(${i})&quot;&gt;${x.printed?&#x27;Reprint Gate Pass&#x27;:&#x27;Print Gate Pass&#x27;}&lt;/button&gt;${x.printed?&#x27; &lt;span class=&quot;badge&quot;&gt;Printed&lt;/span&gt;&#x27;:&#x27;&#x27;}&lt;/td&gt;&lt;td data-label=&quot;Edit&quot;&gt;${sel.closed?&#x27;Locked&#x27;:`&lt;button class=&quot;sec&quot; onclick=&quot;editLoad(${i})&quot;&gt;Edit&lt;/button&gt;`}&lt;/td&gt;&lt;/tr&gt;`).join(&#x27;&#x27;)}&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;`:&#x27;&#x27;;
+}
+
+async function checkLocalSalePosting(button){
+ const soda=sel;button.disabled=true;
+ try{
+   const results=await parent.TT_MILL_ACTION_SAVE.retryLocalSale(soda.id);
+   if(sel.id!==soda.id)return;
+   const loads=soda.loads.filter(x=&gt;x.autoRecognitionRequested);
+   const posted=loads.filter(x=&gt;results[x.bridgeId]===&#x27;Posted&#x27;).length;
+   if(posted===loads.length){localSaleErrorMessage();toastMsg(&#x27;Sale posted in Accounts&#x27;);}
+   else localSaleErrorMessage(posted+&#x27; of &#x27;+loads.length+&#x27; truck sales posted. Check Pending Work in Accounts for the remainder.&#x27;);
+ }catch(error){if(sel?.id===soda.id)localSaleErrorMessage(error.message);}
+ finally{button.disabled=false;}
 }
 
 async function gate(i){
