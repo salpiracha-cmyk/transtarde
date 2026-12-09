@@ -141,9 +141,9 @@ function ls_with_brokery(array $sale): array {
     return $sale;
 }
 
-function ls_auto_review_reason(array $store,array $sale,string $today): string {
+function ls_auto_review_reason(array $store,array $sale,string $today,string $financialYearFrom): string {
     $date=(string)$sale['saleDate'];
-    if($date>$today||substr($date,0,7)!==substr($today,0,7))return 'Check the loading date before posting outside the current month.';
+    if($date>$today||$date<$financialYearFrom)return 'Check the loading date before posting outside the current financial year.';
     if(dt_local_sale_owner($store,$sale['entity'],$sale['sourceKey']))return 'Use the Directors settlement for this dispatch.';
     $buyer=static fn($name)=>strtolower(trim((string)preg_replace('/\s+/u',' ',(string)$name)));
     foreach((array)$store['journals'] as $journal){
@@ -186,7 +186,7 @@ function ls_auto_recognize(array $sourceIds,array $user): array {
             $before=ls_summary($store,$today,$policy);
             $projected=ls_summary($store,$today,$policy,(float)$sale['amount']);
             if(ls_is_critical($projected['projectedRatioPercent'],(float)$projected['criticalPercent'])
-                ||ls_auto_review_reason($store,$sale,$today)!==''){
+                ||ls_auto_review_reason($store,$sale,$today,(string)$before['financialYearFrom'])!==''){
                 $results[$key]='Accounts review required';continue;
             }
             try{

@@ -224,3 +224,18 @@ require $argv[1];
     assert saved['localSalesPostings']=={'POWDER-LOAD':'Posted'},saved
     assert balance('4300')==-62000 and balance('1220')==62000 and balance('1110')==0
     print('PASS by-product posts from a saved TTI mill load, uses the Powder revenue account and creates no bank receipt.')
+
+    # The same loading identifier under another legal company is a reconciliation case.
+    ops.write_text(json.dumps({'revision':1,'values':{source_key:json.dumps([ordinary])},'meta':{source_key:{'version':1}}}))
+    foreign_sale={**sale_journal,'entity':'TTI'}
+    seed({'revision':0,'journals':{'EXPORT':opening,foreign_sale['id']:foreign_sale}})
+    prior_date=str(int(today[:4])-2)+today[4:]
+    out_of_year={**load,'bridgeId':'OLDER-LOAD','date':prior_date}
+    queued=save_sources([{**ordinary,'loads':[{
+        **load,'bridgeId':'NEW-LOAD','gatePassRef':'LGP-ORDINARY-1','emptyTareKg':25
+    },out_of_year]}],1)
+    assert queued['localSalesPostings']=={
+        'NEW-LOAD':'Accounts review required','OLDER-LOAD':'Accounts review required'
+    },queued
+    assert len(json.loads(books.read_text())['journals'])==2
+    print('PASS no automatic post for a dispatch already booked in another company or dated in an earlier financial year.')
