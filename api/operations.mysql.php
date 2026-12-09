@@ -891,23 +891,34 @@ try {
         $tag=operations_read_tag($user,[$versions,($_GET['asset_refs']??'')==='1']);
         if(operations_not_modified($tag)){$db->commit();http_response_code(304);exit;}
         tt_require_report_capacity();
-        $rows = $db->query('SELECT storage_key, payload, version, updated_at, updated_by, updated_by_user, updated_by_module FROM tt_operation_records')->fetchAll();
-        $db->commit();
         $values = $meta = [];
         $revision = 0;
-        foreach ($rows as $row) {
-            $key = (string)$row['storage_key'];
-            $values[$key] = (string)$row['payload'];
-            $version = (int)$row['version'];
-            $revision = max($revision, $version);
-            $meta[$key] = [
-                'version' => $version,
-                'updatedAt' => (string)$row['updated_at'],
-                'updatedBy' => (string)$row['updated_by'],
-                'userId' => $row['updated_by_user'] === null ? null : (int)$row['updated_by_user'],
-                'module' => (string)$row['updated_by_module'],
-            ];
+        // Keep the consistent read and complete projection, but avoid a second
+        // in-memory copy of all payloads in PDO and a fetchAll() row array.
+        $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+        try {
+            $records = $db->query('SELECT storage_key, payload, version, updated_at, updated_by, updated_by_user, updated_by_module FROM tt_operation_records');
+            try {
+                while ($row = $records->fetch()) {
+                    $key = (string)$row['storage_key'];
+                    $values[$key] = (string)$row['payload'];
+                    $version = (int)$row['version'];
+                    $revision = max($revision, $version);
+                    $meta[$key] = [
+                        'version' => $version,
+                        'updatedAt' => (string)$row['updated_at'],
+                        'updatedBy' => (string)$row['updated_by'],
+                        'userId' => $row['updated_by_user'] === null ? null : (int)$row['updated_by_user'],
+                        'module' => (string)$row['updated_by_module'],
+                    ];
+                }
+            } finally {
+                $records->closeCursor();
+            }
+        } finally {
+            $db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
         }
+        $db->commit();
         operations_respond(['ok'=>true,'revision'=>$revision,'serverNow'=>gmdate('c')]+os_project($user,$values,$meta)+operations_bag_order_read($user,$values));
     }
 
