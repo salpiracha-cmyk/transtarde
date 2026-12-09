@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
     shutil.copy(ROOT/'document_filenames.php',root/'document_filenames.php')
     for folder in ['api', 'data', 'accounts']:
         (root/folder).mkdir()
-    for name in ['report_workload.php', 'journal_activity_core.php','supplier_opening_core.php','accounts_subaccounts_core.php','accounts_receipts_core.php','accounts_ledger_visibility.php','assets_registry_core.php','service_ledger_groups.php','accounts_ledger_browser.php','accounts_ledger_pagination.php','accounts_read_policy.php','accounts_post_delete_core.php','accounts_post_delete_tg.php','tg_native_currency.php', 'accounts_reference.php', 'accounts_search.php', 'tg_remittance_core.php', 'fi_credit_advice_link.php', 'receipt_invoice_links.php','customer_receivables_core.php', 'tg_native_currency.php']:
+    for name in ['report_workload.php', 'journal_activity_core.php','supplier_opening_core.php','accounts_subaccounts_core.php','accounts_receipts_core.php','accounts_ledger_visibility.php','assets_registry_core.php','service_ledger_groups.php','accounts_ledger_browser.php','accounts_ledger_pagination.php','accounts_ledger_page_cache.php','accounts_read_policy.php','accounts_post_delete_core.php','accounts_post_delete_tg.php','tg_native_currency.php', 'accounts_reference.php', 'accounts_search.php', 'tg_remittance_core.php', 'fi_credit_advice_link.php', 'receipt_invoice_links.php','customer_receivables_core.php', 'tg_native_currency.php']:
         shutil.copy(ROOT/'api'/name, root/'api'/name)
     for path in (ROOT/'accounts').glob('*.json'):
         shutil.copy(path, root/'accounts'/path.name)
@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
     (root/'auth_store.php').write_text('''<?php
     define('TT_DATA_DIR',__DIR__.'/data');
     function tt_require_login(){return ['id'=>1,'role'=>'Staff','permissions'=>['Accounts'=>'all']];}
+    function tt_read_store(){return ['masters'=>tt_list_masters()];}
     function tt_user_can_open_module($u,$m){return ($_GET['denyModule']??'')!=='1';}
     function tt_user_can_access_entity($u,$e,$a){return ($e!=='BRM'||isset($_GET['postingActions']))&&($a==='View'||!isset($_GET['viewOnly']));}
     function tt_user_accounts_entities($u){return isset($_GET['postingActions'])?['TTI','TG','BRM']:['TTI','TG'];}
@@ -73,12 +74,14 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
     env=os.environ.copy()
     for key in ['TT_DB_HOST','TT_DB_NAME','TT_DB_USER','TT_DB_PASS']:env.pop(key,None)
     server=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','-t',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    timing=[]
     def get(**extra):
         params=dict(entity='TTI',category='party',from_='2026-07-01',to='2026-07-31')
         params.update(extra);params['from']=params.pop('from_')
         url=f'http://127.0.0.1:{port}/api/accounts_ledger_browser.php?'+urllib.parse.urlencode(params)
         try:
             with urllib.request.urlopen(url,timeout=5) as response:
+                timing.append(response.headers.get('Server-Timing',''))
                 raw=response.read();return response.status, raw.decode() if params.get('format')=='csv' else json.loads(raw)
         except urllib.error.HTTPError as err:return err.code,json.load(err)
     try:
@@ -99,6 +102,29 @@ with tempfile.TemporaryDirectory(prefix='party-ledger-qa-') as temp:
         assert result['rows'][-1]['voucher']=='POST-2026-00006'
         assert result['rows'][-1]['balance']==-35
         assert get(party='ACME Rice',q='2')[1]['rows'][0]['voucher']=='POST-2026-00002'
+        # Exercise real cache reads against disposable data, including invalidation
+        # when an existing posting changes without increasing the book revision.
+        ledger_args=dict(category='other',account='2110')
+        cache_books=json.loads(original)
+        for number in range(100,205):
+            post=f'POST-2026-{number:05d}'
+            cache_books['journals'][post]=journal(post,'2026-07-21',[
+                line('2110',debit=12),line('1110',credit=12)])
+        path.write_text(json.dumps(cache_books))
+        baseline=[get(page=page,**ledger_args)[1] for page in (1,2,3)]
+        release=root/'.transtrade-release';release.write_text('a'*40)
+        assert get(page=1,**ledger_args)[1]==baseline[0]
+        for page in (2,3):
+            assert get(page=page,**ledger_args)[1]==baseline[page-1]
+            assert timing[-1]=='ledger-page-cache;desc=hit'
+        changed=cache_books['journals']['POST-2026-00110']
+        changed['lines'][0]['debit']=15;changed['lines'][1]['credit']=15
+        changed['totalDebit']=changed['totalCredit']=15
+        path.write_text(json.dumps(cache_books))
+        status,updated=get(page=2,**ledger_args)
+        assert status==200 and timing[-1]=='' and updated['closing']==baseline[1]['closing']+3
+        assert get(page=2,denyModule='1',**ledger_args)[0]==403
+        release.unlink();path.write_bytes(original)
         fixture=json.loads(path.read_text())
         j=journal('POST-2026-01999','2026-07-15',[line('1110',credit=12,bankAccountId='BANK-1'),line('6900',debit=12)],meta={'publicPostId':'POST-2026-01239'})
         fixture['journals'][j['id']]=j;path.write_text(json.dumps(fixture));snapshot=path.read_bytes()

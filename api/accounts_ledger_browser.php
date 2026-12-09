@@ -83,6 +83,38 @@ $workflowRegister=!acr_reports($user);
 $registerEntity=$postEntries?strtoupper(trim((string)($_GET['registerEntity']??''))):'';
 if($registerEntity!==''&&(!in_array($registerEntity,['TTI','BRM','TG'],true)||!tt_user_can_access_entity($user,$registerEntity,'View')))alb_fail('Company access denied.',403);
 tt_require_report_capacity();
+$page=(int)($_GET['page']??1);
+$pageSize=(int)($_GET['pageSize']??50);
+$cacheKey=null;
+$ledgerPayload=tt_fi_advice_payload();
+$bookPath=TT_DATA_DIR.'/accounts.json';
+$bookText=tt_fi_advice_read_text($bookPath);
+$partyMasters=tt_list_masters();
+// Pakistan party estimates may also depend on independent operational collections.
+$hasExternalEstimates=!$workflowRegister&&in_array($entity,['TTI','BRM'],true)
+    &&in_array($category,['party','customer','supplier'],true)&&$party!==''&&$serviceGroup==='';
+if(isset($_GET['page'])&&$page>0&&$pageSize===50&&empty($_GET['postId'])
+    &&($_GET['format']??'')===''&&!$hasExternalEstimates&&($account!==''||$party!=='')){
+    $release=trim((string)@file_get_contents(dirname(__DIR__).'/.transtrade-release'));
+    if(preg_match('/^[a-f0-9]{40}$/D',$release)){
+        require_once __DIR__.'/accounts_ledger_page_cache.php';
+        $filters=$_GET;unset($filters['page']);ksort($filters);
+        $permissions=tt_read_store();
+        $cacheKey=hash('sha256',serialize([
+            $release,gmdate('Y-m-d'),$user,$permissions['settings']??[],$permissions['masters']??[],$partyMasters,
+            $filters,$from,$to,hash('sha256',$bookText),hash('sha256',$ledgerPayload),
+        ]));
+        unset($permissions);
+        $cacheDirectory=TT_DATA_DIR.'/backups/.ledger-pages';
+        $cached=alb_cache_read($cacheDirectory,$cacheKey,$page);
+        if($cached!==null){
+            header('Server-Timing: ledger-page-cache;desc=hit');
+            header('Content-Type: application/json; charset=UTF-8');
+            echo $cached;
+            exit;
+        }
+    }
+}
 $bankId=str_starts_with($account,'BANK|')?substr($account,5):'';
 $cashId=str_starts_with($account,'CASH|')?$account:'';
 $headId=str_starts_with($account,'HEAD|')?substr($account,5):'';
@@ -100,7 +132,7 @@ $partyAccounts=array_fill_keys(['1210','1220','1230','1240','1250','1400','2110'
 foreach((array)($master['peopleSubledgers']??[]) as $person)if(is_array($person)&&isset($person['code']))$partyAccounts[(string)$person['code']]=true;
 $missingPartyLines=0;$unmatchedPartyRows=[];
 $balanceUnavailable=false;
-$partyMasters=tt_list_masters();$partyNames=[];$partyAliases=[];$aliasSeen=[];
+$partyNames=[];$partyAliases=[];$aliasSeen=[];
 foreach(['business_parties','export_customers'] as $type)foreach((array)($partyMasters[$type]??[]) as $record){
     if(!is_array($record))continue;$name=trim((string)($record['values'][0]??''));
     if($name!==''){$code=trim((string)($record['values'][1]??''));$aliasKey=alb_party_key($name).'|'.alb_party_key($code);if(!isset($aliasSeen[$aliasKey])){$partyAliases[]=['name'=>$name,'code'=>$code,'label'=>$name.($code!==''?' ('.$code.')':'')];$aliasSeen[$aliasKey]=true;}$partyNames[(string)($record['id']??$name)]=$name;$partyNames[alb_party_key($name)]=$name;}
@@ -115,9 +147,12 @@ foreach(['settlement_policy_v1.json','export_realization_policy_v1.json'] as $po
     foreach((array)($policy['accounts']??[]) as $row)if(is_array($row)&&isset($row['code'])&&!isset($catalog[(string)$row['code']]))$catalog[(string)$row['code']]=(string)($row['name']??$row['code']);
 }
 foreach($catalog as $code=>$name)$catalog[$code]=sac_account_display_name((string)$code,$entity,(string)$name);
-$file=TT_DATA_DIR.'/accounts.json';
-$ledgerExports=tt_fi_advice_root();
-$store=tt_fi_advice_project(tt_fi_advice_read_json($file),$ledgerExports);
+$ledgerExports=json_decode($ledgerPayload,true);
+if(!is_array($ledgerExports))$ledgerExports=[];
+$store=$bookText?json_decode($bookText,true):[];
+if(!is_array($store))throw new RuntimeException('FI tagging source unreadable.');
+unset($ledgerPayload,$bookText);
+$store=tt_fi_advice_project($store,$ledgerExports);
 if($workflowRegister){$store=acr_project($user,$store,true);if($postEntries)$catalog=['POSTS'=>'Post ID Register'];$partyAliases=[];$partyNames=[];}
 if($entity==='TG'){ $usedCodes=[];foreach((array)($store['journals']??[]) as $j)if(($j['entity']??'')==='TG')foreach((array)($j['lines']??[]) as $l)$usedCodes[(string)($l['account']??'')]=true;foreach($catalog as $code=>$name)if((str_starts_with((string)$code,'FAM-')||str_starts_with((string)$code,'REIMB-')||(string)$code==='6910')&&!isset($usedCodes[$code]))unset($catalog[$code]); }
 $directorMembers=[];foreach(['MILL_STAFF'=>'Mill salaries','OFFICE_STAFF'=>'Office salaries','HOME_STAFF'=>'Household staff salaries','DIRECTOR_REMUNERATION'=>'Directors remuneration'] as $key=>$label)if($entity!=='TG'||$key==='OFFICE_STAFF')$catalog['SALARY_COST|'.$key]='Salary expense · '.$label;
@@ -153,7 +188,7 @@ $homeLedger=isset(sac_accounts($store,$entity)[$subaccountId]['homePerson']);
 $banks=[];
 if($headId!==''&&isset($catalog[$headId]))$catalog[$account]='Head of Accounts · '.$catalog[$headId];
 foreach(sac_accounts($store,$entity) as $subaccount)$catalog['SUB|'.$subaccount['id']]=$subaccount['name'].' · '.$subaccount['parentCode'];
-foreach((array)(tt_list_masters()['banks']??[]) as $bank){
+foreach((array)($partyMasters['banks']??[]) as $bank){
     if(!is_array($bank))continue;
     $v=(array)($bank['values']??[]);$linked=strtoupper((string)($v[1]??''));
     $belongs=$entity==='TG'?(str_contains($linked,'TRANS GRAINS')||preg_match('/(^|\W)TG($|\W)/',$linked)):
@@ -202,7 +237,7 @@ if($requestedPost!==''){
     if($receipt){$posting['receiptAmendment']=['status'=>$receipt['status']??'','entity'=>$receipt['entity']??'','replacementReceiptId'=>$receipt['replacementReceiptId']??'','amendmentOf'=>$receipt['amendmentOf']??'','reversalPostIds'=>$receipt['reversalPostIds']??[]];}
     header('Content-Type: application/json; charset=UTF-8');
     $postBanks=[];
-    foreach((array)(tt_list_masters()['banks']??[]) as $bank){
+    foreach((array)($partyMasters['banks']??[]) as $bank){
         if(!is_array($bank)||!in_array(($bank['values'][0]??''),['Company Account','Proprietor / Owner Account','Personal Account'],true))continue;
         $v=(array)($bank['values']??[]);$linked=strtoupper((string)($v[1]??''));$owner=(string)$posting['entity'];
         $belongs=$owner==='TG'?(str_contains($linked,'TRANS GRAINS')||preg_match('/(^|\W)TG($|\W)/',$linked)):
@@ -473,14 +508,34 @@ if(($_GET['format']??'')==='csv'){
     if($partyInvoices){fputcsv($out,[]);fputcsv($out,['Export buyer receivables — transaction currency']);fputcsv($out,['Date','Invoice or lot','Contract','Quantity (MT)','Currency','Amount','Received','Outstanding','Status']);foreach($partyInvoices as $i)fputcsv($out,array_map('alb_cell',[$i['date'],$i['reference'],$i['contractRef'],$i['quantityMT']??'',$i['currency'],$i['invoiceAmount'],$i['received'],$i['amount'],$i['status']]));}
     fclose($out);exit;
 }
-$pageData=[];
-if(isset($_GET['page'])){
- require_once __DIR__.'/accounts_ledger_pagination.php';
- $pageData=alb_page($rows,(int)$_GET['page'],(int)($_GET['pageSize']??50));
- $rows=$pageData['rows'];unset($pageData['rows']);
- if($deferDisplayReferences)$addDisplayReferences($rows);
-}
+$ledgerDetails=['ok'=>true,'entity'=>$entity,'revision'=>(int)($store['revision']??0),'accounts'=>array_map(static fn($code,$name)=>(['code'=>(string)$code,'name'=>$name]+(isset($familyHiddenCodes[(string)$code])?['hiddenFamilyLedger'=>true]:[])),array_keys($catalog),array_values($catalog)),'from'=>$from,'to'=>$to,'account'=>$account,'canonicalAccount'=>sac_family_account_alias($store,$entity,$account),'registerEntity'=>$registerEntity,'visibilityScope'=>$workflowRegister?'Permitted workflows':'All permitted company books','registerEntities'=>$postEntries?array_values(array_filter(['TTI','BRM','TG'],static fn($e)=>tt_user_can_access_entity($user,$e,'View'))):[],'currency'=>$entity==='ALL'?($registerEntity===''?'MIXED':($registerEntity==='TG'?'AED':'PKR')):($bankId!==''?($banks[$bankId]['currency']??''):($entity==='TG'?($cashId!==''?'AED':$nativeCurrency):'PKR')),'pendingRemittances'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_reserved($store,$bankId):0,'availableBalance'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_bank_balance($store,$bankId,$banks[$bankId]['currency'])['available']:null,'opening'=>$opening===null?null:round($opening,2),'closing'=>($account!==''||$party!=='')&&!$postEntries?$closing:null,'partyAliases'=>$partyAliases,'parties'=>array_keys($parties),'category'=>$category,'party'=>$party,'ledgerReviews'=>!$workflowRegister?sac_ledger_reviews($store,$entity):[],'statementWarnings'=>$family['warnings']??[],'familyStatement'=>$familyStatement,'unpaidHomeEntitlement'=>$family['unpaidHomeEntitlement']??null,'balanceMeaning'=>$family['balanceMeaning']??'','homeLedger'=>$homeLedger,'expenseTotal'=>$expenseTotal,'expenseCurrency'=>$entity==='TG'?'AED':'PKR','missingPartyLines'=>$category==='party'?$missingPartyLines:0,'unmatchedPartyRows'=>$category==='party'?$unmatchedPartyRows:[],'balanceUnavailable'=>($familyStatement||in_array($category,['party','bank'],true))&&$balanceUnavailable,'hasExporterEstimates'=>$hasExporterEstimates,'unpricedExporterEstimates'=>$unpricedExporterEstimates,'invoiceRows'=>$partyInvoices,'invoiceTotals'=>$invoiceTotals,'provisionalTotals'=>$provisionalTotals,'serviceGroup'=>$serviceGroup,'serviceGroups'=>slg_groups(),'serviceClassificationReviews'=>slg_reviews($store,$entity,$partyMasters)];
+
+
+
 header('Content-Type: application/json; charset=UTF-8');
-echo json_encode($pageData+['ok'=>true,'entity'=>$entity,'revision'=>(int)($store['revision']??0),'accounts'=>array_map(static fn($code,$name)=>(['code'=>(string)$code,'name'=>$name]+(isset($familyHiddenCodes[(string)$code])?['hiddenFamilyLedger'=>true]:[])),array_keys($catalog),array_values($catalog)),'from'=>$from,'to'=>$to,'account'=>$account,'canonicalAccount'=>sac_family_account_alias($store,$entity,$account),'registerEntity'=>$registerEntity,'visibilityScope'=>$workflowRegister?'Permitted workflows':'All permitted company books','registerEntities'=>$postEntries?array_values(array_filter(['TTI','BRM','TG'],static fn($e)=>tt_user_can_access_entity($user,$e,'View'))):[],'currency'=>$entity==='ALL'?($registerEntity===''?'MIXED':($registerEntity==='TG'?'AED':'PKR')):($bankId!==''?($banks[$bankId]['currency']??''):($entity==='TG'?($cashId!==''?'AED':$nativeCurrency):'PKR')),'pendingRemittances'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_reserved($store,$bankId):0,'availableBalance'=>!$workflowRegister&&$entity==='TG'&&$bankId!==''?tgr_bank_balance($store,$bankId,$banks[$bankId]['currency'])['available']:null,'opening'=>$opening===null?null:round($opening,2),'closing'=>($account!==''||$party!=='')&&!$postEntries?$closing:null,'partyAliases'=>$partyAliases,'parties'=>array_keys($parties),'category'=>$category,'party'=>$party,'ledgerReviews'=>!$workflowRegister?sac_ledger_reviews($store,$entity):[],'statementWarnings'=>$family['warnings']??[],'familyStatement'=>$familyStatement,'unpaidHomeEntitlement'=>$family['unpaidHomeEntitlement']??null,'balanceMeaning'=>$family['balanceMeaning']??'','homeLedger'=>$homeLedger,'expenseTotal'=>$expenseTotal,'expenseCurrency'=>$entity==='TG'?'AED':'PKR','missingPartyLines'=>$category==='party'?$missingPartyLines:0,'unmatchedPartyRows'=>$category==='party'?$unmatchedPartyRows:[],'balanceUnavailable'=>($familyStatement||in_array($category,['party','bank'],true))&&$balanceUnavailable,'hasExporterEstimates'=>$hasExporterEstimates,'unpricedExporterEstimates'=>$unpricedExporterEstimates,'invoiceRows'=>$partyInvoices,'invoiceTotals'=>$invoiceTotals,'provisionalTotals'=>$provisionalTotals,'serviceGroup'=>$serviceGroup,'serviceGroups'=>slg_groups(),'serviceClassificationReviews'=>slg_reviews($store,$entity,$partyMasters),'rows'=>$rows],JSON_UNESCAPED_UNICODE);
-
-
+if(!isset($_GET['page'])){
+    echo json_encode($ledgerDetails+['rows'=>$rows],JSON_UNESCAPED_UNICODE);
+    exit;
+}
+require_once __DIR__.'/accounts_ledger_pagination.php';
+$index=alb_page_index($rows);
+$encodePage=static function(array $pageData)use($ledgerDetails,$deferDisplayReferences,$addDisplayReferences):string{
+    $visible=$pageData['rows'];
+    unset($pageData['rows']);
+    if($deferDisplayReferences)$addDisplayReferences($visible);
+    return (string)json_encode($pageData+$ledgerDetails+['rows'=>$visible],JSON_UNESCAPED_UNICODE);
+};
+$pageData=alb_index_page($index,$page,$pageSize);
+$body=$encodePage($pageData);
+if($cacheKey!==null&&strlen($body)<=intdiv(ALB_CACHE_BYTES,4)){
+    $first=$pageData['pagination']['page'];
+    $last=min($first+3,$pageData['pagination']['pages']);
+    $pages=[$first=>$body];
+    for($next=$first+1;$next<=$last;$next++){
+        $nextBody=$encodePage(alb_index_page($index,$next,$pageSize));
+        if(strlen($nextBody)>intdiv(ALB_CACHE_BYTES,4))break;
+        $pages[$next]=$nextBody;
+    }
+    alb_cache_write($cacheDirectory,$cacheKey,$pages);
+}
+echo $body;
