@@ -267,20 +267,39 @@ def run():
             ledger=json.loads(books.read_text());ledger['purchaseSodas']={'PS-FIXTURE':dict(identity,id='PS-FIXTURE',sodaNo='26001',entity='TTI',commodity='RICE',status='Open',readyRoute='DELIVER_TO_STOCK',locationName='TTI Rice Mills',locationId='mills-1',broker='',party='Fixture supplier',qtyFromKg=10000,qtyToKg=10000,ratePerKg=10,rate=10,rateUnit='KG',sodaDate='2026-10-01')};books.write_text(json.dumps(ledger))
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();mill.evaluate("openPanel('arrival')")
             mill.locator('#arrivalQueue').select_option(str(queue[0]['id']));mill.locator('#arrivalSoda option[value="26001"]').wait_for(state='attached');mill.locator('#arrivalSoda').select_option('26001');mill.locator('#karachiWeight').fill('990');mill.evaluate("qVariety.selectedIndex=qVariety.options.length-1")
+            assert mill.locator('#unloadingDate').input_value()==queue[0]['date']
             context.unroute('**/api/operations.mysql.php?asset_refs=1',lose_ack);blocked[0]=True;context.route('**/api/operations.mysql.php?asset_refs=1',intercept)
-            mill.locator('#savePohanchButton').click();mill.locator('[data-mill-action-recovery]').wait_for();assert mill.locator('#karachiWeight').input_value()=='990'
-            mill.locator('#savePohanchButton').click();mill.locator('#pohanchFeedback').filter(has_text='Pohanch saved').wait_for()
+            save_dialog=mill.locator('dialog[data-pohanch-save-dialog]')
+            mill.locator('#savePohanchButton').click()
+            save_dialog.get_by_role('button',name='Check save',exact=True).wait_for()
+            assert not save_dialog.get_by_role('button',name='OK',exact=True).is_visible()
+            assert mill.locator('#karachiWeight').input_value()=='990'
+            save_dialog.get_by_role('button',name='Check save',exact=True).click()
+            save_dialog.get_by_role('button',name='Retry same save',exact=True).click()
+            save_dialog.get_by_role('heading',name=re.compile(r'Pohanch PH-\d+ saved')).wait_for()
+            save_dialog.get_by_role('button',name='OK',exact=True).click()
+            mill.locator('#pohanchFeedback').filter(has_text='Pohanch saved').wait_for()
             op=context.request.get(base+'/api/operations.mysql.php').json();slips=json.loads(op['values']['tt30slips']);assert len(slips)==1 and slips[0]['payableWeight']==990
             source_key=f"POHANCH|{slips[0]['millId']}|{slips[0]['bridgeId']}"
             event_id='TTI|COMMODITY_RECEIPT_ACCEPTED|'+source_key
             initial_accounts=json.loads(books.read_text())
             receipt_id=initial_accounts['events'][event_id]['journalId']
             assert initial_accounts['journals'][receipt_id]['meta']['payableWeightKg']==990
-            mill.locator('#unprintedSlips').get_by_role('button',name='Edit',exact=True).click();assert mill.locator('#arrivalQueue').input_value()==str(queue[0]['id']);assert mill.locator('#karachiWeight').input_value()=='990'
+            assert not mill.locator('#pohanchSearch').is_visible()
+            mill.locator('#pohanchSearchToggle').click()
+            mill.locator('#searchPohValue').fill(slips[0]['slip'])
+            mill.locator('#searchPohValue').press('Enter')
+            mill.locator('#searchPohResults').get_by_role('button',name='Edit',exact=True).click()
+            assert not mill.locator('#pohanchSearch').is_visible()
+            assert mill.locator('#arrivalQueue').input_value()==str(queue[0]['id'])
+            assert mill.locator('#karachiWeight').input_value()=='990'
             mill.locator('#karachiWeight').fill('985')
             for field,value in {'Broken':'38','MoistureKat':'4.25','DamageKat':'3','ChalkyKat':'5','PaddyKat':'2'}.items():
                 mill.locator('#arrival'+field).fill(value)
-            mill.locator('#savePohanchButton').click();mill.locator('#pohanchFeedback').filter(has_text='Pohanch amended').wait_for()
+            mill.locator('#savePohanchButton').click()
+            save_dialog.get_by_role('heading',name=f"Pohanch {slips[0]['slip']} saved",exact=True).wait_for()
+            save_dialog.get_by_role('button',name='OK',exact=True).click()
+            mill.locator('#pohanchFeedback').filter(has_text='Pohanch amended').wait_for()
             amended=json.loads(context.request.get(base+'/api/operations.mysql.php').json()['values']['tt30slips']);assert len(amended)==1 and amended[0]['id']==slips[0]['id'] and amended[0]['payableWeight']==985
             updated_accounts=json.loads(books.read_text())
             assert updated_accounts['events'][event_id]['journalId']==receipt_id
@@ -301,6 +320,9 @@ def run():
             operator.goto(base+'/module.php?id=milling')
             operator.locator('.mill-card[onclick="chooseMill(1)"]').click()
             operator.locator('#home [onclick="openPanel(\'arrival\')"]').first.click()
+            assert operator.locator('#arrivalQueue').is_visible()
+            assert not operator.locator('#pohanchSearch').is_visible()
+            operator.locator('#pohanchSearchToggle').click()
             assert operator.get_by_role('heading',name='Search / Reprint Pohanch',exact=True).is_visible()
             for query in ('QA 101',amended[0]['slip'],amended[0]['soda']):
                 operator.locator('#searchPohValue').fill(query)
@@ -335,6 +357,9 @@ def run():
             operator.locator('.mill-card[onclick="chooseMill(1)"]').click()
             operator.locator('#home [onclick="openPanel(\'arrival\')"]').first.click()
             operator.locator('#unprintedSlips').filter(has_text='No saved unprinted Pohanch').wait_for()
+            assert operator.locator('#arrivalQueue').is_visible()
+            assert not operator.locator('#pohanchSearch').is_visible()
+            operator.locator('#pohanchSearchToggle').click()
             assert operator.get_by_role('heading',name='Search / Reprint Pohanch',exact=True).is_visible()
             operator.locator('#searchPohValue').fill('QA101')
             operator.locator('#searchPohValue').press('Enter')
