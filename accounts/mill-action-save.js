@@ -12,7 +12,7 @@
   if(!response.ok||!data.ok)throw Error('The loading is saved. Accounts posting could not be checked.');
   return data.localSalesPostings||{};
  }
- async function commit({endpoint,access,key,record,before=null,prefix='',arrivalBefore=null}){
+ async function commit({endpoint,access,key,record,before=null,prefix='',arrivalBefore=null,checkOnly=false}){
   const identity=r=>r?.id??(key==='tt35localsales'?r?.soda:key==='tt35exportersale'?r?.ref:undefined),refField=key==='tt35localsales'?'soda':key==='tt35exportersale'?'ref':'slip';
   if(!keys.has(key)||!identity(record))throw Error('A supported record and stable identity are required.');
   const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin'}),snapshot=await response.json();
@@ -31,11 +31,12 @@
   const related=source=>Object.fromEntries((key==='tt32stockadj'?['tt32labourfeed']:key==='tt39physicalconfirmations'?['tt32stockadj']:arrivalBefore?['tt30queue']:[]).filter(k=>typeof source.values?.[k]==='string').map(k=>[k,{value:source.values[k],version:Number(source.meta?.[k]?.version||0)}]));
   if(matches.length===1&&confirms(comparable(matches[0]),comparable(record))){
     const saved=matches[0];
-    const postings=key==='tt35localsales'&&saved.loads?.some(load=>load.autoRecognitionRequested)
+    const postings=!checkOnly&&key==='tt35localsales'&&saved.loads?.some(load=>load.autoRecognitionRequested)
       ?await retryLocalSale(identity(saved),access).catch(()=>null):null;
     return {record:saved,value:JSON.stringify(current),version:Number(snapshot.meta?.[key]?.version||0),related:related(snapshot),localSalesPostings:postings};
   }
   if(matches.length>1||(before?!same(matches[0],before):matches.length))throw Object.assign(Error('This record changed elsewhere. Reload and review it before amending.'),{editable:true});
+  if(checkOnly)return null;
   const candidate=JSON.parse(JSON.stringify(record));
   if(prefix&&!before){candidate[refField]=prefix+String(current.reduce((n,r)=>Math.max(n,Number(String(r[refField]||'').replace(prefix,''))||0),0)+1).padStart(5,'0');}
   if(before)current[current.indexOf(matches[0])]=candidate;else current.push(candidate);
@@ -50,23 +51,99 @@
  const tokenFor=(key,record)=>'tt_ui_mill_action_'+access().userId+'_'+key+'_'+(record.entity||'TTI')+'_'+(record.millId||record.millName||record.locationName||'');
  const signature=(record,before)=>{const r={...record};for(const k of ['id','time','clientRequestId','slip',...(before?[]:['soda','bridgeId'])])delete r[k];if(!before&&Array.isArray(r.containers)&&/^ES-/.test(r.ref||''))delete r.ref;if(Array.isArray(r.containers))r.containers=r.containers.map(({id,...c})=>c);if(Array.isArray(r.pay))r.pay=r.pay.map(({bridgeId,...p})=>p);if(Array.isArray(r.loads))r.loads=r.loads.map(({bridgeId,gatePassRef,...p})=>p);return canonical({record:r,before});};
  let busy=false;
+ function showPohanchSave(token,intent,onSaved,checkFirst=false){
+  if(busy||document.querySelector('[data-pohanch-save-dialog]'))return;
+  const dialog=document.createElement('dialog');
+  dialog.dataset.pohanchSaveDialog='';
+  dialog.className='card';
+  dialog.style.maxWidth='min(28rem, 90vw)';
+  dialog.style.margin='auto';
+  dialog.setAttribute('aria-labelledby','pohanch-save-title');
+  const heading=document.createElement('h3');heading.id='pohanch-save-title';
+  const details=document.createElement('p');
+  const {truck,soda,unloadingDate}=intent.record;
+  const date=window.TT_DATE?.display(unloadingDate)||unloadingDate;
+  details.textContent=[truck,soda&&'SODA '+soda,date].filter(Boolean).join(' · ');
+  const status=document.createElement('p');status.setAttribute('role','status');
+  const actions=document.createElement('div');actions.className='actions';
+  const button=label=>{const element=document.createElement('button');element.type='button';element.textContent=label;return element;};
+  const check=button('Check save'),retry=button('Retry same save'),back=button('Back to entry'),ok=button('OK');
+  actions.append(check,retry,back,ok);
+  dialog.append(heading,details,status,actions);
+  dialog.addEventListener('close',()=>dialog.remove());
+  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  back.onclick=ok.onclick=()=>dialog.close();
+  let retained=localStorage.getItem(token);
+
+  async function resolve(checkOnly){
+   if(busy)return;
+   busy=true;
+   check.hidden=retry.hidden=back.hidden=ok.hidden=true;
+   heading.textContent=checkOnly?'Checking Pohanch save…':'Saving Pohanch…';
+   status.textContent='Please wait for the server.';
+   try{
+    if(!retained||localStorage.getItem(token)!==retained)throw Error('This pending save changed. Go back and open the latest entry.');
+    const saved=await window.TT_SHARED_SYNC.commitMillAction(intent.key,intent.record,intent.before,intent.prefix,intent.arrivalBefore,checkOnly);
+    if(!saved){
+     heading.textContent='Save not yet confirmed';
+     status.textContent='The server has no matching save yet. Retry this same Pohanch.';
+     check.hidden=retry.hidden=back.hidden=false;
+     pendingPanel(token,intent);
+     return;
+    }
+    if(!saved.slip)throw Error('The server did not return a Pohanch number.');
+    if(localStorage.getItem(token)===retained)localStorage.removeItem(token);
+    document.querySelectorAll('[data-mill-action-recovery]').forEach(e=>{if(e.dataset.millActionRecovery===token)e.remove();});
+    heading.textContent='Pohanch '+saved.slip+' saved';
+    status.textContent=onSaved?'Saved on the server.':'Saved on the server. Your current entry is still on this screen.';
+    try{onSaved?.(saved);}catch{status.textContent='Saved on the server. Reopen the screen to see the saved Pohanch.';}
+    ok.hidden=false;
+    ok.focus();
+    return saved;
+   }catch(error){
+    heading.textContent=error.editable?'Review this Pohanch':'Save not yet confirmed';
+    status.textContent=error.editable?error.message+' Go back to review the entry.':'The server could not confirm this save. Your entry is kept. Tap Check save.';
+    if(error.editable&&localStorage.getItem(token)===retained){
+     intent.editable=true;
+     try{const editable=JSON.stringify(intent);localStorage.setItem(token,editable);retained=editable;}catch{}
+    }
+    check.hidden=back.hidden=false;
+    pendingPanel(token,intent);
+   }finally{busy=false;}
+  }
+  check.onclick=()=>void resolve(true);
+  retry.onclick=()=>void resolve(false);
+  document.body.append(dialog);
+  dialog.showModal();
+  return resolve(checkFirst);
+ }
  function pendingPanel(token,intent){
   document.querySelectorAll('[data-mill-action-recovery]').forEach(e=>{if(e.dataset.millActionRecovery===token)e.remove();});
   const host=document.querySelector('.panel.active');if(!host)return;
   const box=document.createElement('section');box.className='card';box.dataset.millActionRecovery=token;
+  if(intent.key==='tt30slips'){
+   const note=document.createElement('p');
+   note.textContent='An earlier Pohanch is waiting for confirmation. Your current entry stays on this screen.';
+   const button=document.createElement('button');
+   button.type='button';button.textContent='Check earlier Pohanch';
+   button.onclick=()=>void showPohanchSave(token,intent,undefined,true);
+   box.append(note,button);host.prepend(box);
+   return;
+  }
   const note=document.createElement('p');note.textContent='Previous '+intent.label+' save awaiting confirmation. Confirm it before entering another record; your current draft will be retained.';
   const button=document.createElement('button');button.textContent='Confirm previous save';box.append(note,button);host.prepend(box);
   button.onclick=async()=>{if(busy)return;busy=true;button.disabled=true;try{await window.TT_SHARED_SYNC.commitMillAction(intent.key,intent.record,intent.before,intent.prefix,intent.arrivalBefore);localStorage.removeItem(token);note.textContent=intent.label+' saved. Reopen the screen to review it. Your current draft is retained.';button.remove();}catch(e){note.textContent=e.message;button.disabled=false;}finally{busy=false;}};
  }
- function showRecovery(){for(let i=0;i<localStorage.length;i++){const token=localStorage.key(i);if(!token.startsWith('tt_ui_mill_action_'+access().userId+'_'))continue;try{const intent=JSON.parse(localStorage.getItem(token));const mill=typeof currentMill==='undefined'?null:currentMill;if(mill&&String(intent.record.millId||'')&&String(mill.id)!==String(intent.record.millId))continue;pendingPanel(token,intent);}catch{}}}
+ function showRecovery(){for(let i=0;i<localStorage.length;i++){const token=localStorage.key(i);if(!token.startsWith('tt_ui_mill_action_'+access().userId+'_'))continue;try{const intent=JSON.parse(localStorage.getItem(token));if(token!==tokenFor(intent.key,intent.record))continue;const mill=typeof currentMill==='undefined'?null:currentMill;if(mill&&String(intent.record.millId||'')&&String(mill.id)!==String(intent.record.millId))continue;pendingPanel(token,intent);}catch{}}}
  async function save(key,record,{before=null,arrivalBefore=null,prefix='',label='Operational record',onSaved}={}){
   if(busy)return;
   if(!access().userId||!window.TT_SHARED_SYNC?.commitMillAction){alert('Reload Milling before saving. Your entry is retained.');return;}
   const token=tokenFor(key,record),sig=signature(record,before);let intent;
   try{intent=JSON.parse(localStorage.getItem(token)||'null');}catch{alert('The previous save needs review. Your entry is retained.');return;}
-  if(intent&&intent.signature!==sig){if(intent.editable){try{localStorage.setItem(token+'_history_'+intent.record.id,JSON.stringify(intent));}catch{alert('The earlier unsaved entry could not be preserved. Recover it before replacing it.');return;}intent=null;}else{pendingPanel(token,intent);alert('Confirm the previous save first. Your current entry is retained.');return;}}
+  if(intent&&intent.signature!==sig){if(intent.editable){try{localStorage.setItem(token+'_history_'+intent.record.id,JSON.stringify(intent));}catch{alert('The earlier unsaved entry could not be preserved. Recover it before replacing it.');return;}intent=null;}else{if(key==='tt30slips')return showPohanchSave(token,intent,undefined,true);pendingPanel(token,intent);alert('Confirm the previous save first. Your current entry is retained.');return;}}
   if(!intent)intent={key,label,prefix,before,arrivalBefore,signature:sig,record:{...record,id:before?record.id:Date.now()*1000+Math.floor(Math.random()*1000)}};
   try{localStorage.setItem(token,JSON.stringify(intent));}catch{alert('The retry identity could not be retained. No request was sent.');return;}
+  if(key==='tt30slips')return showPohanchSave(token,intent,onSaved);
   busy=true;const form=document.querySelector('.panel.active'),wasInert=form?.inert;if(form)form.inert=true;
   try{const saved=await window.TT_SHARED_SYNC.commitMillAction(key,intent.record,before,prefix,intent.arrivalBefore);localStorage.removeItem(token);document.querySelectorAll('[data-mill-action-recovery]').forEach(e=>{if(e.dataset.millActionRecovery===token)e.remove();});try{onSaved?.(saved);}catch{alert(label+' is saved. Reopen the screen to refresh its display.');}return saved;}
   catch(e){if(key==='tt30queue'){const status=document.getElementById('queueSaveStatus');if(status){status.textContent='NOT SAVED TO SERVER — '+e.message+' Your original entry is retained for confirmation.';status.style.color='#b42318';}}if(e.editable){intent.editable=true;localStorage.setItem(token,JSON.stringify(intent));}pendingPanel(token,intent);window.TT_ARRIVAL_RECOVERY?.capturePending();alert(e.message+' Your entry is retained. Retry Save to confirm the same record.');}
