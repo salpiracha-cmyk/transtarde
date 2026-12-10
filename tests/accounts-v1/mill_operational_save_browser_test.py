@@ -270,12 +270,15 @@ def run():
             assert mill.locator('#unloadingDate').input_value()==queue[0]['date']
             context.unroute('**/api/operations.mysql.php?asset_refs=1',lose_ack);blocked[0]=True;context.route('**/api/operations.mysql.php?asset_refs=1',intercept)
             save_dialog=mill.locator('dialog[data-pohanch-save-dialog]')
+            mill.clock.install()
             mill.locator('#savePohanchButton').click()
-            save_dialog.get_by_role('button',name='Check save',exact=True).wait_for()
+            save_dialog.get_by_role('heading',name='Waiting for server confirmation',exact=True).wait_for()
+            retry=save_dialog.get_by_role('button',name='Retry same save',exact=True)
+            assert retry.is_disabled()
             assert not save_dialog.get_by_role('button',name='OK',exact=True).is_visible()
             assert mill.locator('#karachiWeight').input_value()=='990'
-            save_dialog.get_by_role('button',name='Check save',exact=True).click()
-            save_dialog.get_by_role('button',name='Retry same save',exact=True).click()
+            mill.clock.fast_forward(60_000)
+            retry.click()
             save_dialog.get_by_role('heading',name=re.compile(r'Pohanch PH-\d+ saved')).wait_for()
             save_dialog.get_by_role('button',name='OK',exact=True).click()
             mill.locator('#pohanchFeedback').filter(has_text='Pohanch saved').wait_for()
