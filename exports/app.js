@@ -1363,11 +1363,11 @@ function renderCommercial__legacy_v1(d){renderCommercialBeforeSplitWorkspace(d);
 const renderCOOBeforeSplitWorkspace=renderCOO__legacy_v0;
 // KCCI printer calibration is a browser preference, never a shipment field.
 const COO_ALIGNMENT_KEY='kcci-coo-print-alignment-v1';
-const COO_ALIGNMENT_DEFAULT={x:0,y:8};
+const COO_ALIGNMENT_DEFAULT={x:0,y:4};
 let cooAlignmentSession={...COO_ALIGNMENT_DEFAULT};
 function normalizeCOOAlignment(value){
  const axis=(n,fallback)=>typeof n==='number'&&Number.isFinite(n)?Math.max(-15,Math.min(15,Math.round(n*4)/4)):fallback;
- return {x:axis(value?.x,0),y:axis(value?.y,8)};
+ return {x:axis(value?.x,COO_ALIGNMENT_DEFAULT.x),y:axis(value?.y,COO_ALIGNMENT_DEFAULT.y)};
 }
 function readCOOAlignment(){
  try{const raw=localStorage.getItem(COO_ALIGNMENT_KEY);if(raw!==null)cooAlignmentSession=normalizeCOOAlignment(JSON.parse(raw));}catch(error){}
@@ -3918,7 +3918,7 @@ function cooDoc(s,c,overlay=false,alignment=null){c=shipmentDocumentContext(s,c)
  if(!party)throw Error('The selected COO consignee is no longer in the B/L Draft. Select a consignee.');
  const fields=`<div class="cooFixedField cooFixedExporter"><b>${esc(ttProperNounOutput(seller.name))}</b><br>${esc(ttProperNounOutput(seller.address))}</div><div class="cooFixedField cooFixedConsignee"><b>${esc(ttProperNounOutput(party.name))}</b><br>${esc(ttProperNounOutput(party.address))}</div><div class="cooFixedField cooFixedMembership">${esc(membership)}</div><div class="cooFixedField cooFixedTransport"><b>BY SEA</b><br><b>VESSEL NAME:</b> ${esc(ttOutputEnglish(s.bl?.vessel||intendedVesselFor(s)||''))} &nbsp;&nbsp; <b>VOY:</b> ${esc(ttOutputEnglish(s.bl?.voyage||''))}<br><b>B/L NUMBER:</b> ${esc(s.bl?.blNo||'PENDING')}</div><div class="cooFixedField cooFixedMarks">${esc(ttOutputEnglish(marks||'AS PER B/L'))}</div><div class="cooFixedField cooFixedPackages">${packages||`${num(t.bags).toLocaleString()} BAGS`}</div><div class="cooFixedField cooFixedDescription"><b>${esc(formatOutputBrandReferences(description.toUpperCase(),dc)).replace(/\n/g,'<br>')}</b>${!/\bHS\s*CODE\s*:/i.test(description)?`<br><b>HS CODE: ${esc(docHsCode(s,dc)||'')}</b>`:''}</div><div class="cooFixedField cooFixedWeight"><b>GROSS WEIGHT</b><br>${documentMTonsFromKg(t.gross)}<br><br><b>NET WEIGHT</b><br>${documentMTonsFromKg(t.net)}</div><div class="cooFixedField cooFixedOther"><b>INVOICE NO. ${esc(invoice)} DATED ${fmtHTML(s.commercial?.date||s.bl?.onBoardDate||TODAY())}</b>${lc?`<br><b>${lc}</b>`:''}</div><div class="cooFixedField cooFixedSignatory cooFixedName"><b>${esc(ttOutputEnglish(ownerName))}</b></div><div class="cooFixedField cooFixedDesignation">${esc(ttOutputEnglish(designation))}</div><div class="cooFixedField cooFixedCompany">${esc(ttOutputEnglish(seller.name))}</div>`;
  // The original physical overlay translates by -5 mm. Calibration is relative
- // to that existing print position, so +8 mm actually moves the output down 8 mm.
+ // to that existing print position, so the selected offset moves the output relative to that position.
  const calibrated=alignment?normalizeCOOAlignment(alignment):null;
  const alignmentStyle=calibrated?` style="--coo-align-x:${calibrated.x}mm;--coo-align-y:${calibrated.y-5}mm"`:'';
  return`<div class="printDoc cooPrintDoc"><section class="docPage cooLetterpadPage ${overlay?'cooPhysicalPrint':''}${calibrated?' cooAlignedPrint':''}"${alignmentStyle}>${overlay?'':'<img class="cooLetterpadBackground" src="assets/KCCI_COO_letterpad.jpg" alt="KCCI Certificate of Origin letterpad">'}${fields}</section></div>`
