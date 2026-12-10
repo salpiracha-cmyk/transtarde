@@ -51,6 +51,7 @@
  const tokenFor=(key,record)=>'tt_ui_mill_action_'+access().userId+'_'+key+'_'+(record.entity||'TTI')+'_'+(record.millId||record.millName||record.locationName||'');
  const signature=(record,before)=>{const r={...record};for(const k of ['id','time','clientRequestId','slip',...(before?[]:['soda','bridgeId'])])delete r[k];if(!before&&Array.isArray(r.containers)&&/^ES-/.test(r.ref||''))delete r.ref;if(Array.isArray(r.containers))r.containers=r.containers.map(({id,...c})=>c);if(Array.isArray(r.pay))r.pay=r.pay.map(({bridgeId,...p})=>p);if(Array.isArray(r.loads))r.loads=r.loads.map(({bridgeId,gatePassRef,...p})=>p);return canonical({record:r,before});};
  let busy=false;
+ const pohanchRetryDelay=60_000;
  function showPohanchSave(token,intent,onSaved,checkFirst=false){
   if(busy||document.querySelector('[data-pohanch-save-dialog]'))return;
   const dialog=document.createElement('dialog');
@@ -67,28 +68,46 @@
   const status=document.createElement('p');status.setAttribute('role','status');
   const actions=document.createElement('div');actions.className='actions';
   const button=label=>{const element=document.createElement('button');element.type='button';element.textContent=label;return element;};
-  const check=button('Check save'),retry=button('Retry same save'),back=button('Back to entry'),ok=button('OK');
-  actions.append(check,retry,back,ok);
+  const retry=button('Retry same save'),back=button('Back to entry'),ok=button('OK');
+  actions.append(retry,back,ok);
   dialog.append(heading,details,status,actions);
-  dialog.addEventListener('close',()=>dialog.remove());
-  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  let retained=localStorage.getItem(token), timer;
+  const clearCheck=()=>clearTimeout(timer);
+  dialog.addEventListener('close',()=>{clearCheck();dialog.remove();});
+  dialog.addEventListener('cancel',event=>{if(busy||back.hidden&&ok.hidden)event.preventDefault();});
   back.onclick=ok.onclick=()=>dialog.close();
-  let retained=localStorage.getItem(token);
 
+  function scheduleCheck(minimumDelay=0){
+   clearCheck();
+   timer=setTimeout(()=>{if(dialog.open)void resolve(true);},
+    Math.max(minimumDelay,(intent.retryAfter||0)-Date.now()));
+  }
   async function resolve(checkOnly){
-   if(busy)return;
-   busy=true;
-   check.hidden=retry.hidden=back.hidden=ok.hidden=true;
+   if(busy||!dialog.open)return;
+   if(checkOnly&&Date.now()<(intent.retryAfter||0)){scheduleCheck();return;}
+   clearCheck();
+   busy=true;retry.disabled=true;retry.hidden=false;back.hidden=ok.hidden=true;
    heading.textContent=checkOnly?'Checking Pohanch save…':'Saving Pohanch…';
    status.textContent='Please wait for the server.';
    try{
-    if(!retained||localStorage.getItem(token)!==retained)throw Error('This pending save changed. Go back and open the latest entry.');
+    if(!retained||localStorage.getItem(token)!==retained){
+     throw Object.assign(Error('This pending save changed. Go back and open the latest entry.'),{review:true});
+    }
+    if(!checkOnly){
+     intent.retryAfter=Date.now()+pohanchRetryDelay;
+     const pending=JSON.stringify(intent);
+     try{localStorage.setItem(token,pending);}catch{
+      throw Object.assign(Error('The pending save could not be kept on this device.'),{review:true});
+     }
+     retained=pending;
+    }
     const saved=await window.TT_SHARED_SYNC.commitMillAction(intent.key,intent.record,intent.before,intent.prefix,intent.arrivalBefore,checkOnly);
     if(!saved){
-     heading.textContent='Save not yet confirmed';
-     status.textContent='The server has no matching save yet. Retry this same Pohanch.';
-     check.hidden=retry.hidden=back.hidden=false;
+     heading.textContent='Pohanch not saved yet';
+     status.textContent='The server found no matching save. Tap Retry same save.';
+     retry.disabled=back.hidden=false;
      pendingPanel(token,intent);
+     retry.focus();
      return;
     }
     if(!saved.slip)throw Error('The server did not return a Pohanch number.');
@@ -97,22 +116,26 @@
     heading.textContent='Pohanch '+saved.slip+' saved';
     status.textContent=onSaved?'Saved on the server.':'Saved on the server. Your current entry is still on this screen.';
     try{onSaved?.(saved);}catch{status.textContent='Saved on the server. Reopen the screen to see the saved Pohanch.';}
-    ok.hidden=false;
+    retry.hidden=true;ok.hidden=false;
     ok.focus();
     return saved;
    }catch(error){
-    heading.textContent=error.editable?'Review this Pohanch':'Save not yet confirmed';
-    status.textContent=error.editable?error.message+' Go back to review the entry.':'The server could not confirm this save. Your entry is kept. Tap Check save.';
+    const review=error.editable||error.review;
+    heading.textContent=review?'Review this Pohanch':'Waiting for server confirmation';
+    status.textContent=review?error.message+' Go back to review the entry.':'Your entry is kept. The app will check this same save automatically.';
     if(error.editable&&localStorage.getItem(token)===retained){
      intent.editable=true;
      try{const editable=JSON.stringify(intent);localStorage.setItem(token,editable);retained=editable;}catch{}
     }
-    check.hidden=back.hidden=false;
+    back.hidden=false;
     pendingPanel(token,intent);
+    if(!review)scheduleCheck(checkOnly?15_000:0);
    }finally{busy=false;}
   }
-  check.onclick=()=>void resolve(true);
-  retry.onclick=()=>void resolve(false);
+  retry.onclick=()=>{if(!retry.disabled)void resolve(false);};
+  retry.disabled=true;back.hidden=ok.hidden=true;
+  heading.textContent='Waiting for server confirmation';
+  status.textContent='The app will check this same save automatically.';
   document.body.append(dialog);
   dialog.showModal();
   return resolve(checkFirst);
@@ -141,6 +164,7 @@
   const token=tokenFor(key,record),sig=signature(record,before);let intent;
   try{intent=JSON.parse(localStorage.getItem(token)||'null');}catch{alert('The previous save needs review. Your entry is retained.');return;}
   if(intent&&intent.signature!==sig){if(intent.editable){try{localStorage.setItem(token+'_history_'+intent.record.id,JSON.stringify(intent));}catch{alert('The earlier unsaved entry could not be preserved. Recover it before replacing it.');return;}intent=null;}else{if(key==='tt30slips')return showPohanchSave(token,intent,undefined,true);pendingPanel(token,intent);alert('Confirm the previous save first. Your current entry is retained.');return;}}
+  if(key==='tt30slips'&&intent)return showPohanchSave(token,intent,onSaved,true);
   if(!intent)intent={key,label,prefix,before,arrivalBefore,signature:sig,record:{...record,id:before?record.id:Date.now()*1000+Math.floor(Math.random()*1000)}};
   try{localStorage.setItem(token,JSON.stringify(intent));}catch{alert('The retry identity could not be retained. No request was sent.');return;}
   if(key==='tt30slips')return showPohanchSave(token,intent,onSaved);
