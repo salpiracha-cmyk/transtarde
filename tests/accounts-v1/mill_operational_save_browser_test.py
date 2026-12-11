@@ -341,7 +341,7 @@ def run():
             assert popup.locator('.pohanch').count()==2
             body=popup.locator('.sheet').text_content()
             assert body.count('985 kg')>=2 and body.count('Unloading Date')==2
-            assert body.count('Moisture KAT (kg)4.25')==2
+            assert body.count('Moisture KAT4.25 KGS DEDUCTION')==2
             assert popup.locator('.filling-charges').all_text_contents()==['Filling ChargesRs. 500']*2
             assert body.count('Damage + Chalky KAT8.00 paisa')==2 and 'Damage / Chalky KAT' not in body
             assert body.count('ORIGINAL')==1 and body.count('OFFICE COPY')==1
