@@ -99,6 +99,16 @@ const root=path.resolve(__dirname,'../..'),out=path.join(root,'tmp/qa/package-20
  assert.equal(ordered.pages,9,'Cover first, covering-table enclosures and copy counts, FI included, no TG fumigation');assert.equal(ordered.warnings.length,0);
  fs.writeFileSync(path.join(out,'Ordered_Bank.pdf'),Buffer.from(ordered.file));const orderedText=execFileSync('pdftotext',[path.join(out,'Ordered_Bank.pdf'),'-'],{encoding:'utf8'});
  const markers=['BANK GD','INCLUDED BL','INCLUDED FI SCREENSHOT'];for(let i=1;i<markers.length;i++)assert.ok(orderedText.indexOf(markers[i-1])<orderedText.indexOf(markers[i]),markers.join(' -> '));assert.doesNotMatch(orderedText,/INCLUDED ORIGINAL COO|INCLUDED FUMIGATION|INCLUDED PHYTO/,'TG bank PDF excludes COO, fumigation and separately supplied phyto');
+ const needsGenerated=await page.evaluate(async()=>{
+  window.__files={};
+  const rows=window.__args.rows.filter(row=>!['tgInvoice','tgPacking'].includes(row.key));
+  const bankDocumentRows=['Commercial Invoice','Packing List'].map(name=>({name,originals:1}));
+  const report=await TT_SHIPMENT_FILES.save({...window.__args,rows,bankDocumentRows,strictFinal:true});
+  return report.warnings;
+ });
+ assert.equal(needsGenerated.length,2);
+ assert.ok(needsGenerated.every(warning=>warning.includes('Save TG Pack to generate it.')));
+ assert.ok(needsGenerated.every(warning=>!warning.includes('Upload')));
  const directOrder=await page.evaluate(async()=>{window.__files={};const args={...window.__args,rows:window.__args.rows.filter(row=>!row.key.startsWith('tg')),uploads:[...window.__args.uploads,window.__fi],committedSnapshot:{contracts:[{ref:'TTI/QA/01',seller:'TTI'}],shipments:[]},bankDocumentRows:[{name:'FI',originals:0,copies:1},{name:'Goods Declaration',originals:0,copies:1}]};const r=await TT_SHIPMENT_FILES.save(args),file=window.__files[Object.keys(window.__files).find(key=>key.includes('Bank Shipment Documents'))],pdf=await PDFLib.PDFDocument.load(new Uint8Array(file));return{pages:pdf.getPageCount(),file,warnings:r.warnings}});
  assert.equal(directOrder.pages,3);assert.equal(directOrder.warnings.length,0);fs.writeFileSync(path.join(out,'Direct_Ordered_Bank.pdf'),Buffer.from(directOrder.file));const directText=execFileSync('pdftotext',[path.join(out,'Direct_Ordered_Bank.pdf'),'-'],{encoding:'utf8'});assert.ok(directText.indexOf('INCLUDED FI SCREENSHOT')<directText.indexOf('BANK GD'),'Direct pack follows its own covering table');
  // Phyto originals always remain standalone, protected or readable, without bank merging or warnings.

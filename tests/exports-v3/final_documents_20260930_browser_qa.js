@@ -109,7 +109,15 @@ const {chromium}=require('playwright'),path=require('path'),out=path.resolve(__d
  assert.ok(await page.locator('#createBankInvoice').evaluate(node=>node.closest('.commercialRetentionControls').previousElementSibling.classList.contains('commercialPrintControls')),'retention actions must appear below main invoice print controls');
  await page.locator('#coNo').fill('TG/AMT/13-EDITED');await page.locator('#saveCommercial').click();await page.waitForFunction(()=>window.__invoiceServerSaves>=1);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('transtrade_export_v3_operational')).shipments.find(row=>row.kind==='lot').commercial.invoiceNo),'TG/AMT/13-EDITED');
- await page.locator('#coNo').fill('TG/AMT/13-PRINT');await page.locator('#printCommercial').click();await page.waitForFunction(()=>window.__invoicePrinted);
+ await page.evaluate(()=>{window.TT_ACCOUNTS_SOURCE_BRIDGE={queueExportInvoice:()=>new Promise(resolve=>{window.__confirmHandoff=resolve})}});
+ await page.locator('#coNo').fill('TG/AMT/13-PRINT');await page.locator('#printCommercial').click();
+ await page.waitForFunction(()=>window.__confirmHandoff);
+ assert.ok(await page.locator('#printCommercial .exportSaveSpinner').isVisible());
+ assert.ok(await page.locator('#printCommercial').isDisabled());
+ assert.equal(await page.evaluate(()=>window.__invoicePrinted),undefined);
+ await page.evaluate(()=>{window.__confirmHandoff(true);delete window.TT_ACCOUNTS_SOURCE_BRIDGE});
+ await page.waitForFunction(()=>window.__invoicePrinted);
+ assert.match(await page.locator('#exportHandoffStatus').innerText(),/Accounts received the handoff/);
  assert.ok(await page.evaluate(()=>window.__invoicePrinted.serverSaves>=2),'printing must wait for server-save');assert.equal(await page.evaluate(()=>window.__qa.state().shipments.find(row=>row.kind==='lot').commercial.saved),true);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('transtrade_export_v3_operational')).shipments.find(row=>row.kind==='lot').commercial.invoiceNo),'TG/AMT/13-PRINT');
  await page.evaluate(()=>{window.TT_SHARED_SYNC.saveNow=window.__wholeSave});
@@ -131,7 +139,30 @@ const {chromium}=require('playwright'),path=require('path'),out=path.resolve(__d
  await page.evaluate(async name=>{window.TT_MODULE_ACCESS.csrf='fixture-csrf';await window.__qa.upload(new File([new Uint8Array([1])],'phyto.png',{type:'image/png'}),'lot-document-'+name);delete window.TT_MODULE_ACCESS.csrf},phytoName);
  const category=multipart.match(/name="category"\r\n\r\n([^\r]+)/)[1];assert.match(category,/^[a-z0-9-]{3,64}$/,'actual multipart upload category must satisfy the server API');
  await page.evaluate(()=>window.__qa.uploads());await page.locator('#uploadDocumentType').selectOption('Phytosanitary Certificate');assert.equal(await page.locator('#uploadDocumentReference').getAttribute('readonly'),null);await page.locator('#uploadDocumentReference').fill('PC-2026-999');
- await page.locator('#lotDocumentFile').setInputFiles({name:'phyto.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});await page.locator('#saveLotDocument').click();await page.waitForFunction(()=>window.__qa.state().certs===undefined&&window.__qa.state().shipments.find(row=>row.kind==='lot').certs.some(row=>row.reference==='PC-2026-999'));
+ const savedDialog=page.getByRole('dialog',{name:'File saved'});
+ await page.evaluate(()=>{
+  window.__commitUpload=window.TT_SHARED_SYNC.commitContractChanges;
+  window.TT_SHARED_SYNC.saveNow=async()=>{throw Error('Upload must not save unrelated workspace changes')};
+  window.TT_SHARED_SYNC.commitContractChanges=()=>new Promise((resolve,reject)=>{window.__rejectUpload=reject});
+ });
+ await page.locator('#lotDocumentFile').setInputFiles({name:'phyto.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
+ await page.locator('#saveLotDocument').click();
+ await page.waitForFunction(()=>window.__rejectUpload);
+ assert.ok(await page.locator('.exportSaveSpinner').isVisible());
+ assert.ok(await page.locator('#saveLotDocument').isDisabled());
+ assert.equal(await savedDialog.count(),0);
+ await page.evaluate(()=>window.__rejectUpload(new Error('The attachment could not be confirmed.')));
+ await page.locator('#uploadDocumentMessage').getByRole('alert').waitFor();
+ assert.equal(await savedDialog.count(),0);
+ assert.equal(await page.locator('#uploadDocumentReference').inputValue(),'PC-2026-999');
+ assert.equal(await page.evaluate(()=>window.__qa.state().shipments.find(row=>row.kind==='lot').certs.some(row=>row.reference==='PC-2026-999')),false);
+ await page.evaluate(()=>{window.TT_SHARED_SYNC.commitContractChanges=window.__commitUpload});
+ await page.locator('#saveLotDocument').click();
+ await savedDialog.waitFor();
+ assert.match(await savedDialog.innerText(),/Phytosanitary Certificate was saved to lot/);
+ await savedDialog.getByRole('button',{name:'OK'}).click();
+ assert.ok(await page.evaluate(()=>window.__qa.state().shipments.find(row=>row.kind==='lot').certs.some(row=>row.reference==='PC-2026-999')));
+ await page.evaluate(()=>{window.TT_SHARED_SYNC.saveNow=window.__wholeSave});
  const uploadBaseline=await page.evaluate(()=>JSON.parse(localStorage.getItem('transtrade_export_v3_operational')));
  const blFixture=structuredClone(uploadBaseline);const blLot=blFixture.shipments.find(row=>row.kind==='lot');blLot.customs.gdRefs=[];blLot.bl.gdRefs=[];
  await page.evaluate(data=>{
@@ -151,7 +182,7 @@ const {chromium}=require('playwright'),path=require('path'),out=path.resolve(__d
    assert.equal(await page.evaluate(()=>window.__qa.state().shipments.find(row=>row.kind==='lot').customs.gdRefs.length),0,'typing and validation errors must not commit GD references');
    await page.locator('[data-upload-gd-date="0"]').fill('2026-09-12');await page.locator('#addUploadGD').click();await page.locator('[data-upload-gd-number="1"]').fill('KPEX-SB-37339');await page.locator('[data-upload-gd-date="1"]').fill('2026-09-13');
   }
-  await page.locator('#saveLotDocument').click();await page.waitForFunction(()=>window.__qa.state().shipments.find(row=>row.kind==='lot').customs.gdDocument);
+  await page.locator('#saveLotDocument').click();await savedDialog.getByRole('button',{name:'OK'}).click();
   const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('transtrade_export_v3_operational')).shipments.find(row=>row.kind==='lot'));
   assert.deepEqual(saved.customs.gdRefs,saved.bl.gdRefs,'uploaded GD references must flow back to B/L Draft');assert.equal(saved.customs.gdRefs.length,source==='missing'?2:1);assert.equal(saved.customs.gdRefs[0].date,'2026-09-12');assert.equal(saved.customs.gdDocument.gdRefsFingerprint,JSON.stringify(saved.customs.gdRefs));
   assert.ok(saved.uploadedDocuments.find(row=>row.name==='Goods Declaration (GD)').reference.includes('12-09-2026'));

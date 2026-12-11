@@ -5,6 +5,7 @@ require dirname(__DIR__).'/auth_store.php';
 require_once __DIR__.'/arrival_withdrawal_core.php';
 require_once __DIR__.'/exmill_queue_core.php';
 require_once __DIR__.'/local_sales_scope.php';
+require_once __DIR__.'/export_permission_policy.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -73,7 +74,37 @@ function bo_byproduct_allowed(array $user,array $item,bool $write,array $values)
     return false;
 }
 
+function bo_export_allowed(array $user, array $body, string $entity): bool {
+    $companies = [$entity];
+    if ($entity === 'TG' && (float)($body['tgInternalValue'] ?? 0) > 0) $companies[] = strtoupper((string)($body['pakistanExporter'] ?? ''));
+    foreach ($companies as $company) {
+        $allowed = false;
+        foreach (['Create', 'Edit'] as $action) {
+            if (tt_user_can_module_action($user, 'Exports', 'commercial', $action) && tt_user_business_entity($user, $company, $action)) $allowed = true;
+        }
+        if (!$allowed) return false;
+    }
+    return true;
+}
+
+function bo_export_source_exists(array $body, string $entity): bool {
+    $root = ep_operations_root();
+    $reference = (string)($body['contractRef'] ?? '');
+    foreach ((array)($root['contracts'] ?? []) as $contract) {
+        if (($contract['ref'] ?? '') !== $reference || strtoupper((string)($contract['seller'] ?? 'TTI')) !== $entity) continue;
+        foreach ((array)($root['shipments'] ?? []) as $lot) {
+            if (($lot['kind'] ?? '') === 'lot' && ($lot['contractRef'] ?? '') === $reference
+                && ($body['sourceKey'] ?? '') === 'EXPORT|'.($lot['id'] ?? '')) return true;
+        }
+    }
+    return false;
+}
+
 function bo_authorize(array $user,string $module,string $entity,bool $write,array $item=[],?array $values=null): void {
+    if (($item['kind'] ?? '') === 'exportCandidate') {
+        if (!bo_export_allowed($user, $item['body'], $entity)) bo_out(['ok'=>false,'error'=>'Commercial invoice permission for each linked company is required.'],403);
+        return;
+    }
     if(!empty($item['body']['byProductSale'])){
         if(!bo_byproduct_allowed($user,$item,$write,$values??tt_inv_read_values()))
             bo_out(['ok'=>false,'error'=>'Mill Local Sales access to this saved transaction is required.'],403);
@@ -133,7 +164,10 @@ try {
                 }
                 $module = (string)($item['module'] ?? '');
                 $entity = (string)($item['entity'] ?? '');
-                if (!empty($item['body']['byProductSale']) ? !bo_byproduct_allowed($user,$item,false,$values??=tt_inv_read_values()) : (!bo_can_write($user, $module) || !tt_user_can_access_entity($user, $entity, 'View'))) {
+                $ownExport = ($item['kind'] ?? '') === 'exportCandidate'
+                    && (int)($item['userId'] ?? 0) === (int)$user['id']
+                    && bo_export_allowed($user, $item['body'], $entity);
+                if (!$ownExport && (!empty($item['body']['byProductSale']) ? !bo_byproduct_allowed($user,$item,false,$values??=tt_inv_read_values()) : (!bo_can_write($user, $module) || !tt_user_can_access_entity($user, $entity, 'View')))) {
                     continue;
                 }
                 if (($item['status'] ?? 'Pending') === 'Posted') {
@@ -175,6 +209,8 @@ try {
         $module = bo_module($kind);
         $entity = bo_entity($kind, $body);
         bo_authorize($user,$module,$entity,true,compact('kind','body','entity'));
+        if ($kind === 'exportCandidate' && ($key !== $entity.'|EXPORT_CANDIDATE|'.($body['sourceKey'] ?? '') || !bo_export_source_exists($body, $entity)))
+            bo_out(['ok'=>false,'error'=>'The handoff must match a saved shipment lot and selling company.'],403);
         $fingerprint = hash('sha256', json_encode([$kind, $body], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         $written = bo_read_locked(LOCK_EX, function(array &$store) use ($user, $key, $kind, $body, $module, $entity, $fingerprint): array {
@@ -226,17 +262,30 @@ try {
         bo_out(['ok' => true, 'item' => $written['result'], 'revision' => $written['revision']]);
     }
 
-    if (in_array($action,['mark_sent','record_failure'],true)) $values=tt_inv_read_values();
+    if (in_array($action, ['mark_sent','record_failure'], true) && !str_contains($key, '|EXPORT_CANDIDATE|')) {
+        $values = tt_inv_read_values();
+    } else {
+        $values = null;
+    }
+
     if ($action === 'mark_sent') {
         $result = is_array($input['result'] ?? null) ? $input['result'] : [];
-        $written = bo_read_locked(LOCK_EX, function(array &$store) use ($user, $key, $result,$values): array {
+        $fingerprint = (string)($input['fingerprint'] ?? '');
+        $written = bo_read_locked(LOCK_EX, function(array &$store) use ($user, $key, $result, $fingerprint, $values): array {
             $item = $store['bridgeOutbox'][$key] ?? null;
             if (!is_array($item)) {
                 bo_out(['ok' => false, 'error' => 'Bridge handoff not found.'], 404);
             }
             bo_authorize($user,(string)$item['module'],(string)$item['entity'],true,$item,$values);
+            if ($fingerprint !== '' && !hash_equals((string)($item['fingerprint'] ?? ''), $fingerprint))
+                bo_out(['ok'=>false,'error'=>'The handoff changed while Accounts was confirming it.'],409);
             if (($item['status'] ?? '') === 'Posted') {
                 return $item;
+            }
+            if (($item['kind'] ?? '') === 'exportCandidate') {
+                $candidateId = $item['entity'].'|CUSTOMER_EXPORT_SALE|'.$item['body']['sourceKey'];
+                if (($result['candidate'] ?? '') !== $candidateId || !isset($store['exportCandidates'][$candidateId]))
+                    bo_out(['ok'=>false,'error'=>'Accounts has not confirmed the candidate for this shipment.'],409);
             }
             $store['bridgeOutbox'][$key]['status'] = 'Posted';
             $store['bridgeOutbox'][$key]['postedAt'] = gmdate('c');
@@ -249,7 +298,7 @@ try {
 
     if ($action === 'record_failure') {
         $message = substr(trim((string)($input['error'] ?? 'Automatic Accounts handoff failed.')), 0, 500);
-        $written = bo_read_locked(LOCK_EX, function(array &$store) use ($user, $key, $message,$values): array {
+        $written = bo_read_locked(LOCK_EX, function(array &$store) use ($user, $key, $message, $values): array {
             $item = $store['bridgeOutbox'][$key] ?? null;
             if (!is_array($item)) {
                 bo_out(['ok' => false, 'error' => 'Bridge handoff not found.'], 404);
