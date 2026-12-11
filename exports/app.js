@@ -166,21 +166,6 @@ async function commitLotDocument(s,fields,area,action,detail=s.contractRef){
  state.audits.unshift(event);
  return confirmed;
 }
-function committedLotCompleted(lotId){
- return !!committedExportSnapshot()?.shipments?.find(row=>row.id===lotId)?.completed;
-}
-async function confirmLotCompletionSave(payload,lotId){
- try{await acknowledgeExport(payload);return committedExportSnapshot()}catch(error){
-  if(!/not confirmed|timed out|connection/i.test(String(error?.message||'')))throw error;
-  const started=Date.now();let last=error;
-  while(Date.now()-started<120000){
-   if(committedLotCompleted(lotId))return committedExportSnapshot();
-   await new Promise(resolve=>setTimeout(resolve,3000));
-   try{await window.TT_SHARED_SYNC?.refresh?.();if(committedLotCompleted(lotId))return committedExportSnapshot()}catch(refreshError){last=refreshError}
-  }
-  throw last||error;
- }
-}
 function restoreExportAttempt(before,attempted){
  if(window.TT_SHARED_SYNC?.restoreStaged?.(STORE,before,attempted))state=normalize(JSON.parse(before));
 }
@@ -1078,41 +1063,76 @@ function hasFinalCertificate(s,type){
 }
 function completionMissing(s,c){const missing=[];for(const issue of millActualsIssues(s))missing.push('Mill loading actuals: '+issue);if(!customsBalanced(s,c))missing.push('balanced Customs master (re-save after any weight, rate or payment change)');const gds=s.customs?.gdRefs||[];if(!gds.length||gds.some(g=>!String(g.number||'').trim()||!/\d{4}-\d{2}-\d{2}/.test(String(g.date||''))))missing.push('GD number and date');else if(!s.customs?.gdDocument||s.customs.gdDocument.gdRefsFingerprint!==gdRefsFingerprint(gds))missing.push('Goods Declaration (GD) file matching the saved GD number(s) and date(s)');if(!s.bl?.finalized||!s.bl?.finalDocument||!s.bl?.blNo||!s.bl?.onBoardDate)missing.push('Final / Original B/L file, number and date');if(!s.commercial?.saved||s.commercial.status!=='Final')missing.push('Final Commercial Invoice');if(s.seller==='TG'&&!s.tgdocs?.saved)missing.push('reviewed TG / Pakistan settlement pack');if(/certificate of origin|\bcoo\b/i.test([...(c.docs||[]),...(s.lc?.documents||[])].join(' '))&&!s.coo?.finalDocument)missing.push('completed Certificate of Origin');for(const type of requiredFinalCertificateTypes(s,c))if(!hasFinalCertificate(s,type))missing.push(`completed ${FINAL_CERTIFICATE_RULES[type]?.label||type}`);return missing}
 document.addEventListener('click',async e=>{if(e.target?.id==='cancelLot'){e.preventDefault();e.stopImmediatePropagation();const s=shipment(),reason=s&&requiredReason(`Mandatory reason for cancelling ${s.contractRef} · ${s.lotId}:`);if(!s||!reason)return;return commitExportAction(e.target,()=>{captureShipmentPartyDetails(s,contractByRef(s.contractRef));s.cancelled=true;s.cancelReason=reason;s.cancelledAt=new Date().toISOString();s.cancelledBy=currentUser();s.status='Cancelled';audit('Lot','Cancelled',`${s.contractRef} · ${s.lotId} · ${reason}`);},()=>{view='home';render()});}if(e.target?.id==='completeLot'){
- e.preventDefault();e.stopImmediatePropagation();let s=shipment(),c=s&&contractByRef(s.contractRef);if(!s||!c||s.completed)return;
- const missing=completionMissing(s,c);if(missing.length)return alert('Cannot complete lot. Missing: '+missing.join(', '));
- const button=e.target,feedback=document.getElementById('shipmentFolderMessage');button.disabled=true;button.textContent='SAVING…';
- const before=JSON.stringify(state);let attempted=before;
- exportCommitBusy=true;const release=window.TT_SHARED_SYNC?.hold?.();
+ e.preventDefault();e.stopImmediatePropagation();
+ const current=shipment(),sync=window.TT_SHARED_SYNC;
+ if(!current||current.completed||exportCommitBusy)return;
+ const button=e.target,feedback=document.getElementById('shipmentFolderMessage');
+ button.disabled=true;button.setAttribute('aria-busy','true');
+ button.innerHTML='<span class="exportSaveSpinner" aria-hidden="true"></span> COMPLETING…';
+ if(feedback)feedback.textContent='Checking saved documents and completing the lot…';
+ exportCommitBusy=true;
+ const release=sync?.hold?.();
  try{
-  await window.TT_SHIPMENT_FILES.access();attempted=save();await acknowledgeExport(attempted);
-  const acknowledged=window.TT_SHARED_SYNC.readCommitted(STORE);if(!acknowledged)throw new Error('Server shipment snapshot is unavailable. Reload and review.');
-  state=normalize(JSON.parse(acknowledged));s=state.shipments.find(row=>row.id===s.id);c=s&&contractByRef(s.contractRef);
-  if(!s||!c)throw new Error('Server shipment state changed. Reload and review.');
-  if(s.completed){view='home';render();return}
-  const acknowledgedMissing=completionMissing(s,c);if(acknowledgedMissing.length)throw new Error('The saved server shipment is incomplete: '+acknowledgedMissing.join(', '));
-	  if(state.shipments.find(row=>row.id===s.id)!==s)throw new Error('Shipment changed while confirming the lot. Reload and review before completing.');
-	  const latest=completionMissing(s,c);if(latest.length)throw new Error('Shipment changed while saving. Complete: '+latest.join(', '));
-	  captureShipmentPartyDetails(s,c);s.completed=true;s.status='Completed';s.completedAt=new Date().toISOString();
-	  const p=processFor(s),valid=lotsFor(p).filter(l=>!l.cancelled),allocated=valid.reduce((a,l)=>a+num(l.plannedQty),0);
-	  if(valid.length&&valid.every(l=>l.completed)&&allocated+.001>=num(p.plannedQty)*(1-num(c.tolerance)/100)){captureShipmentPartyDetails(p,c);c.documentParties=structuredClone(p.documentParties);p.completed=true;p.status='Completed';c.status='Completed'}
-	  audit('Lot','Completed',`${s.contractRef} · ${s.lotId}`);attempted=save();
-	  if(feedback)feedback.innerHTML='<div class="notice">Completion saved. Waiting for server confirmation...</div>';
-	  const confirmed=await confirmLotCompletionSave(attempted,s.id);
-	  if(!confirmed?.shipments?.find(row=>row.id===s.id)?.completed)throw new Error('Server completion was not confirmed. Reload and review this lot.');
-	  state=normalize(confirmed);
-	  try{
-	   const completedLot=state.shipments.find(row=>row.id===s.id),completedContract=completedLot&&contractByRef(completedLot.contractRef);
-	   const result=completedLot&&completedContract?await saveShipmentFolder(completedLot,completedContract):null;
-	   if(result){completedLot.documentFolder=result.path;completedLot.officeArchivePending=false;completedLot.officeArchiveError='';audit('Lot','Document package queued',`${completedLot.contractRef} · ${completedLot.lotId} · ${result.path}`);attempted=save();await acknowledgeExport(attempted)}
-	  }catch(folderError){
-	   const completedLot=state.shipments.find(row=>row.id===s.id);if(completedLot){completedLot.officeArchivePending=true;completedLot.officeArchiveError=folderError.message;attempted=save();try{await acknowledgeExport(attempted)}catch(confirmError){console.warn('Completed lot saved, but office archive retry flag was not confirmed:',confirmError)}}
-	  }
-	  view='home';render()
+  if(!sync?.readExportSaveSnapshot||!sync?.commitContractChanges)throw new Error('Server saving is unavailable. Reload Exports before continuing.');
+  const {value,version}=await sync.readExportSaveSnapshot();
+  const saved=normalize(JSON.parse(value));
+  let lot,contract,changes,event,related;
+  const live=state;
+  try{
+   state=saved;
+   lot=shipment();contract=lot&&contractByRef(lot.contractRef);
+   if(!lot||lot.id!==current.id||lot.cancelled||!contract)throw new Error('This shipment changed. Reopen the lot before completing it.');
+   if(!lot.completed){
+    const missing=completionMissing(lot,contract);
+    if(missing.length)throw new Error('The saved server shipment is incomplete: '+missing.join(', '));
+    const setFields=(collection,id,fields)=>Object.entries(fields).map(([key,value])=>({action:'set',path:[collection,{id},key],value}));
+    const completedAt=new Date().toISOString();
+    captureShipmentPartyDetails(lot,contract);
+    Object.assign(lot,{completed:true,status:'Completed',completedAt});
+    changes=setFields('shipments',lot.id,{completed:true,status:lot.status,completedAt,documentParties:lot.documentParties});
+    const process=processFor(lot),valid=lotsFor(process).filter(row=>!row.cancelled);
+    const allocated=valid.reduce((total,row)=>total+num(row.plannedQty),0);
+    if(process&&valid.length&&valid.every(row=>row.completed)&&allocated+.001>=num(process.plannedQty)*(1-num(contract.tolerance)/100)){
+     captureShipmentPartyDetails(process,contract);
+     changes.push(...setFields('shipments',process.id,{completed:true,status:'Completed',documentParties:process.documentParties}));
+     changes.push(...setFields('contracts',contract.id,{status:'Completed',documentParties:process.documentParties}));
+     related={processId:process.id,contractId:contract.id};
+    }
+    audit('Lot','Completed',`${lot.contractRef} · ${lot.lotId}`,false);
+    event=state.audits[0];
+    changes.push({action:'prepend',path:['audits',null],value:[event]});
+   }
+  }finally{state=live}
+  if(changes){
+   await sync.commitContractChanges(changes,raw=>{
+    const root=JSON.parse(raw),closed=root.shipments?.find(row=>row.id===lot.id);
+    return closed?.completed===true&&closed.status==='Completed'&&closed.completedAt===lot.completedAt&&
+     root.audits?.some(row=>row.id===event.id)&&(!related||(
+      root.shipments.some(row=>row.id===related.processId&&row.completed===true&&row.status==='Completed')&&
+      root.contracts?.some(row=>row.id===related.contractId&&row.status==='Completed')));
+   },undefined,'lot completion',version);
+   state=normalize(committedExportSnapshot());
+  }else state=saved;
+  activeWorkspace='';view='home';render();
+  const message=document.createElement('div');
+  message.className='notice';message.setAttribute('role','status');message.textContent=`${lot.lotId} is saved under Completed Shipments.`;
+  document.getElementById('main')?.prepend(message);
+  if(changes){
+   try{
+    const result=await saveShipmentFolder(lot,contract);
+    if(result?.path)message.textContent+=` Office folder queued at ${result.path}.`;
+   }catch(error){
+    message.className='notice warn';
+    message.textContent+=` Office folder could not be queued. Use Queue Office Folder in the completed lot. ${error.message}`;
+   }
+  }
  }catch(error){
-  // Restore the local action only; never post an old root over an uncertain save.
-  restoreExportAttempt(before,attempted);
-  if(error.name!=='AbortError'){const message='Completion was not confirmed. Reload and review the server state before retrying. '+error.message;if(feedback)feedback.innerHTML=`<div class="notice warn">${esc(message)}</div>`;else alert(message)}
- }finally{exportCommitBusy=false;release?.();button.disabled=false;button.textContent='LOT COMPLETE'}
+  const message='Completion was not confirmed. '+error.message;
+  if(feedback){feedback.className='notice warn';feedback.textContent=message}else alert(message);
+ }finally{
+  exportCommitBusy=false;release?.();
+  button.disabled=false;button.removeAttribute('aria-busy');button.textContent='LOT COMPLETE';
+ }
 }},true);
 document.addEventListener('click',e=>{if(e.target?.id!=='saveCustoms')return;const box=document.getElementById('cuGD');if(!box)return;const lines=box.value.split('\n').map(v=>v.trim()).filter(Boolean);const invalid=lines.find(line=>{const [number,date]=line.split('|').map(v=>v.trim());return!number||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')});if(invalid){e.preventDefault();e.stopImmediatePropagation();return alert('Enter each GD as GD NUMBER | YYYY-MM-DD. Both number and date are required.')}setTimeout(()=>{const s=shipment();if(!s?.customs)return;s.customs.gdRefs=lines.map(line=>{const [number,date]=line.split('|').map(v=>v.trim());return{number,date}});save()},0)},true);
 document.addEventListener('focusin',e=>{if(e.target?.id==='cuGD'){const label=e.target.closest('.field')?.querySelector('label');if(label)label.textContent='GD References — one per line: GD NUMBER | YYYY-MM-DD'}if(e.target?.id==='cvDocs')e.target.readOnly=true});
