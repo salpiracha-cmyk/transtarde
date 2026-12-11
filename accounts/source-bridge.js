@@ -9,27 +9,78 @@
   function exMillDraft(x){return x?.kind==='exMillLifting'&&x.body&&x.body.kg!==null&&x.body.kg!==''&&Number.isFinite(Number(x.body.kg))&&Number(x.body.kg)===0&&!x.body.reversed}
   function outbox(){const a=parse(OUTBOX,[]);return Array.isArray(a)?a.filter(x=>!exMillDraft(x)):[]}
   function saveOutbox(a){put(OUTBOX,a)}
-  async function outboxReq(body){const opt={method:body?'POST':'GET',credentials:'same-origin',headers:{Accept:'application/json'}};if(body){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify({csrf:access.csrf,...body})}const r=await fetch(outboxApi,opt);let d={};try{d=await r.json()}catch{}if(!r.ok||!d.ok)throw new Error(d.error||'Accounts handoff outbox is unavailable.');return d}
+  async function outboxReq(body){const opt={method:body?'POST':'GET',credentials:'same-origin',headers:{Accept:'application/json'}};if(body){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify({csrf:access.csrf,...body})}const r=await fetch(outboxApi,{...opt,signal:AbortSignal.timeout(20000)});let d={};try{d=await r.json()}catch{}if(!r.ok||!d.ok)throw new Error(d.error||'Accounts handoff outbox is unavailable.');return d}
   async function persistItem(item){return outboxReq({action:'enqueue',key:item.key,kind:item.kind,body:item.body})}
-  async function markSent(item,result){return outboxReq({action:'mark_sent',key:item.key,result})}
+  async function markSent(item,{fingerprint,...result}){return outboxReq({action:'mark_sent',key:item.key,fingerprint,result})}
   async function recordFailure(item,error){try{await outboxReq({action:'record_failure',key:item.key,error:String(error?.message||error)})}catch{}}
   async function mergeServerOutbox(){try{const d=await outboxReq(),a=outbox().filter(local=>!(d.confirmed||[]).some(receipt=>receipt.key===local.key&&receipt.kind===local.kind&&JSON.stringify(receipt.body)===JSON.stringify(local.body)));for(const server of (d.items||[])){if(!server?.key||!server?.kind||!server?.body||exMillDraft(server))continue;const old=a.find(x=>x.key===server.key);if(old){old.kind=server.kind;old.body=server.body;old.status='Pending';old.tries=Math.max(Number(old.tries||0),Number(server.tries||0));old.lastError=server.lastError||old.lastError||''}else a.push({key:server.key,kind:server.kind,body:server.body,status:'Pending',createdAt:server.createdAt||new Date().toISOString(),tries:Number(server.tries||0),lastError:server.lastError||''})}saveOutbox(a)}catch(e){console.error('Accounts server outbox sync',e)}}
-  function addItem(event){const a=outbox(),old=a.find(x=>x.key===event.key);if(old){const changed=JSON.stringify(old.body)!==JSON.stringify(event.body);if(old.status!=='Posted'||changed){old.body=event.body;old.kind=event.kind;old.status='Pending';old.updatedAt=new Date().toISOString();old.lastError='';saveOutbox(a);persistItem(old).catch(()=>{});flush()}return}const item={...event,status:'Pending',createdAt:new Date().toISOString(),tries:0,lastError:''};a.push(item);saveOutbox(a);persistItem(item).catch(()=>{});flush()}
+  function sameHandoff(a,b){return a.kind===b.kind&&JSON.stringify(a.body)===JSON.stringify(b.body)}
+  function addItem(event){
+    const items=outbox(),old=items.find(item=>item.key===event.key);
+    if(old&&sameHandoff(old,event)&&old.status==='Posted')return Promise.resolve(true);
+    const item={...event,status:'Pending',createdAt:old?.createdAt||new Date().toISOString(),tries:old?.tries||0,lastError:''};
+    saveOutbox([...items.filter(row=>row.key!==item.key),item]);
+    return item.kind==='exportCandidate'?sendItem(item):flush();
+  }
   async function postItem(item){
-    await persistItem(item);
+    const queued=await persistItem(item);
+    if(item.kind==='exportCandidate'&&queued.item?.status==='Posted')return {...queued.item.result,alreadyConfirmed:true};
     let endpoint=accountsApi,body={action:'post_event',csrf:access.csrf,...item.body};
     if(item.kind==='exportCandidate'){endpoint=exportApi;body={action:'queue_candidate',csrf:access.csrf,...item.body}}
     else if(item.kind==='loadingProgramme'){endpoint='api/accounts_workflows_v1.php';body={csrf:access.csrf,...item.body}}
     else if(item.kind==='localSaleCandidate'){endpoint=localApi;body={action:'queue_candidate',csrf:access.csrf,...item.body}}
     else if(item.kind==='localPaymentCandidate'){endpoint=localPayApi;body={action:'queue_payment',csrf:access.csrf,...item.body}}
     else if(item.kind==='exMillLifting'){endpoint='api/milling_purchase_sodas.php';body={action:'sync_lifting',csrf:access.csrf,...item.body}}
-    const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)});let d={};try{d=await r.json()}catch{}
-    if(r.status===409&&d.existing)return {ok:true,duplicate:true,journal:d.existing?.journalId||'',candidate:d.existing?.id||''};
+    const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(35000)});let d={};try{d=await r.json()}catch{}
+    if(r.status===409&&d.existing)return {ok:true,duplicate:true,journal:d.existing?.journalId||'',candidate:d.existing?.id||'',fingerprint:queued.item?.fingerprint};
     if(!r.ok||!d.ok)throw new Error(d.error||'Automatic Accounts handoff failed.');
-    return {ok:true,journal:d.journal?.id||'',candidate:d.candidate?.id||d.payment?.id||''};
+    if(item.kind==='exportCandidate'&&!d.candidate?.id)throw new Error('Accounts returned no shipment confirmation.');
+    return {ok:true,journal:d.journal?.id||'',candidate:d.candidate?.id||d.payment?.id||'',fingerprint:queued.item?.fingerprint};
+  }
+  const activeHandoffs=new Map();
+  function sendItem(item){
+    const active=activeHandoffs.get(item.key);
+    if(active){
+      if(sameHandoff(active.item,item))return active.result;
+      return active.result.then(()=>{
+        const latest=outbox().find(row=>row.key===item.key);
+        return latest&&sameHandoff(latest,item)?sendItem(latest):false;
+      });
+    }
+    if(item.status==='Posted')return Promise.resolve(true);
+    const result=(async()=>{
+      let confirmation,error;
+      try{
+        confirmation=await postItem(item);
+        if(!confirmation.alreadyConfirmed)await markSent(item,confirmation);
+      }catch(failure){
+        error=failure;
+        await recordFailure(item,error);
+      }
+      const items=outbox(),current=items.find(row=>row.key===item.key);
+      if(current&&sameHandoff(current,item)){
+        if(error)Object.assign(current,{tries:(current.tries||0)+1,lastError:String(error.message||error),lastTriedAt:new Date().toISOString()});
+        else Object.assign(current,{status:'Posted',postedAt:new Date().toISOString(),journalId:confirmation.journal||'',candidateId:confirmation.candidate||'',lastError:''});
+        saveOutbox(items);
+      }
+      return !error;
+    })().finally(()=>{activeHandoffs.delete(item.key);showOutboxAttention()});
+    activeHandoffs.set(item.key,{item,result});
+    return result;
   }
   let flushing=false;
-  async function flush(){if(flushing)return;flushing=true;try{let a=outbox();for(const item of a.filter(x=>x.status!=='Posted')){try{const d=await postItem(item);await markSent(item,d);item.status='Posted';item.postedAt=new Date().toISOString();item.journalId=d.journal||item.journalId||'';item.candidateId=d.candidate||item.candidateId||'';item.lastError=''}catch(e){item.tries=(item.tries||0)+1;item.lastError=String(e.message||e);item.lastTriedAt=new Date().toISOString();await recordFailure(item,e)}saveOutbox(a)}}finally{flushing=false;showOutboxAttention()}}
+  async function flush(){
+    if(flushing)return;
+    flushing=true;
+    const attempted=new Map();
+    const next=()=>outbox().find(item=>item.status!=='Posted'&&(!attempted.has(item.key)||!sameHandoff(attempted.get(item.key),item)));
+    try{
+      for(let item=next();item;item=next()){
+        attempted.set(item.key,item);
+        await sendItem(item);
+      }
+    }finally{flushing=false;showOutboxAttention()}
+  }
   function signal(msg,good=true){if(!good&&window.TT_ACCOUNTS_NOTICE)return window.TT_ACCOUNTS_NOTICE.error(msg);if(typeof window.showNonBlockingMessage==='function')return window.showNonBlockingMessage(msg);let e=document.getElementById('ttAccountingBridgeNotice');if(!e){e=document.createElement('div');e.id='ttAccountingBridgeNotice';e.style.cssText='position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:100001;color:#fff;padding:10px 14px;border-radius:10px;font:700 12px Arial;box-shadow:0 7px 24px #0003';document.body.appendChild(e)}e.style.background=good?'#147a5b':'#a93a34';e.textContent=msg;e.hidden=false;clearTimeout(e._t);e._t=setTimeout(()=>e.hidden=true,2400)}
   // Ex-Mill saves own their Accounts transaction in saveExMillLoad. A draft
   // container is not a financial event; never queue a second posting here.
@@ -37,7 +88,11 @@
   function exportState(){try{return typeof state!=='undefined'?state:null}catch(e){return null}}
   function exportRefs(s){let fi=[],st=exportState();try{fi=(s.customs?.fiAllocations||[]).map(a=>st?.fi?.find(f=>f.id===a.fiId)?.number).filter(Boolean)}catch(e){}let gd=[...(s.commercial?.gd||[]),...(s.bl?.gd||[])].map(g=>g?.no).filter(Boolean);gd=[...new Set(gd)];return {fi,gd}}
   function exportNetAmount(s,c){const qty=Number(s.actualShippedQty||((typeof window.shipmentActualQtyFor==='function')?window.shipmentActualQtyFor(s):s.plannedQty)||0),rate=Number(s.commercial?.rate||c?.packings?.[0]?.price||c?.price||0);return {qty,rate,amount:Math.round(qty*rate*100)/100}}
-  function queueExportInvoice(body){const seller=String(body?.sellerEntity||'').toUpperCase(),sourceKey=String(body?.sourceKey||'');if(!['TTI','BRM','TG'].includes(seller)||!sourceKey)return;addItem({key:seller+'|EXPORT_CANDIDATE|'+sourceKey,kind:'exportCandidate',body:{...body,sellerEntity:seller,sourceKey}});signal(String(body.stage||'Draft')==='Draft'?'Commercial draft · Accounts estimate refreshed':'Commercial invoice · Accounts handoff refreshed')}
+  function queueExportInvoice(body){
+    const seller=String(body?.sellerEntity||'').toUpperCase(),sourceKey=String(body?.sourceKey||'');
+    if(!['TTI','BRM','TG'].includes(seller)||!sourceKey)return Promise.resolve(false);
+    return addItem({key:seller+'|EXPORT_CANDIDATE|'+sourceKey,kind:'exportCandidate',body:{...body,sellerEntity:seller,sourceKey}});
+  }
   function bridgeExportCompletion(){
     if(access.moduleId!=='exports'||typeof window.markComplete!=='function'||window.markComplete._ttAccountsWrapped)return;
     const original=window.markComplete;
@@ -79,10 +134,10 @@
   function showOutboxAttention(){
     document.getElementById('ttAccountsOutboxBadge')?.remove();
     if(access.moduleId==='milling')return;
-    const pending=outbox().filter(item=>item.status!=='Posted');if(!pending.length)return;
+    const pending=outbox().filter(item=>item.status!=='Posted'&&!activeHandoffs.has(item.key));if(!pending.length)return;
     const box=document.createElement('div');box.id='ttAccountsOutboxBadge';box.setAttribute('role','alert');box.style.cssText='padding:12px 18px;background:#fee2e2;color:#991b1b;border-bottom:1px solid #fca5a5';
     const title=document.createElement('strong');title.textContent=pending.length+' Accounts handoff'+(pending.length===1?'':'s')+' awaiting confirmation';box.append(title);
-    const detail=document.createElement('div');detail.textContent='Operational records may be saved while these Accounts postings remain pending. '+(pending.find(item=>item.lastError)?.lastError||'Open the review to check their status.');box.append(detail);
+    const detail=document.createElement('div');detail.textContent='Saved operational records do not need to be entered again. '+(pending.find(item=>item.lastError)?.lastError||'Ask Accounts to check the handoff status.');box.append(detail);
     if(access.role==='Super Admin'){const link=document.createElement('a');link.href='/accounts-integrity-review.php';link.textContent='Review pending handoffs';box.append(link);}
     document.body.prepend(box);
   }

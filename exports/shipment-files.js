@@ -198,6 +198,7 @@ function zip(entries,type){const encoder=new TextEncoder();return zipBytes(Objec
 	}
 	function cleanUploadName(name){return component(String(name||'Document').replace(/^uploaded\s*[-_ ]*/i,''))}
 	function docCategory(name,key=''){
+	 if(key==='commercialDraft')return'commercialDraft';
 	 const text=(String(key||'')+' '+String(name||'')).toLowerCase();
 	 if(/\btgproforma|pakistan.*(?:sales contract|proforma)/.test(text))return'tgProforma';
 	 if(/\btg(?:invoice|internal)|pakistan.*commercial invoice/.test(text))return'tgInvoice';
@@ -308,9 +309,14 @@ function zip(entries,type){const encoder=new TextEncoder();return zipBytes(Objec
        if(isTG&&category==='packing')category='tgPacking';
        if(isTG&&category==='salesContract')category='tgProforma';
        if(category==='phyto'||(isTG&&['fumigation','coo'].includes(category)))continue;
-       const doc=(category?firstDoc(docs,category):null)||docs.find(doc=>doc.name.trim().toLowerCase()===String(row.name).trim().toLowerCase());
+       const tgGenerated=['tgInvoice','tgPacking','tgProforma'].includes(category);
+       const customerGenerated=['commercial','packing'].includes(category);
+       const generated=tgGenerated||customerGenerated;
+       const doc=generated?docs.find(doc=>doc.category===category&&doc.render):
+        (category?firstDoc(docs,category):null)||docs.find(doc=>doc.name.trim().toLowerCase()===String(row.name).trim().toLowerCase());
        if(!doc){
-        const warning='Missing bank enclosure: '+row.name+'. Upload it and refresh this bank pack.';
+        const nextStep=tgGenerated?'Save TG Pack to generate it.':customerGenerated?'Issue the final Commercial Invoice to generate it.':'Upload the issued original.';
+        const warning='Missing bank enclosure: '+row.name+'. '+nextStep+' Then refresh this bank pack.';
         if(!warnings.includes(warning))warnings.push(warning);continue;
        }
        // A single upload can contain every allocated GD/FI; never repeat the whole file for each number.
