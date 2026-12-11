@@ -109,7 +109,7 @@ async function ready(page,quota=false){
     if(root?.shipments?.find(s=>s.id==='L-FOCUS')?.reopenedAt&&!root?.shipments?.find(s=>s.id==='L-FOCUS')?.completed&&window.rejectReopening)return{ok:false,json:async()=>({ok:false,error:'Reopening denied'})};
     if(root?.shipments?.find(s=>s.id==='L-FOCUS')?.completed&&window.rejectCompletion)return{ok:false,json:async()=>({ok:false,error:'Completion denied'})};
     const response=await testFetch(url,options);
-    if(window.incompleteCanonical&&root?.shipments){const canonical=structuredClone(root);canonical.shipments.find(s=>s.id==='L-FOCUS').millActuals=[];server.values[STORE]=JSON.stringify(canonical);return{ok:true,json:async()=>({...await response.json(),value:server.values[STORE]})}}
+    if(root?.shipments?.find(s=>s.id==='L-FOCUS')?.completed&&window.loseCompletionAck)throw Error('Save response was lost');
     if(root?.shipments?.find(s=>s.id==='L-FOCUS')?.completed&&window.holdCompletion)await new Promise(resolve=>window.releaseCompletion=resolve);return response;
    }return testFetch(url,options);
   };
@@ -139,18 +139,30 @@ async function ready(page,quota=false){
   assert.equal(await p.evaluate(STORE=>JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS').reopenHistory.at(-1).reason,STORE),'QA correction');await p.close();
  });
  await check('Incomplete canonical server actuals block closure despite complete browser cache',async()=>{
-  const p=await pageFor();await ready(p);await p.evaluate(()=>{incompleteCanonical=true;__focusQA.open('L-FOCUS','output')});await p.locator('#completeLot').click();await p.waitForFunction(()=>document.querySelector('#shipmentFolderMessage .notice.warn')?.textContent.includes('server shipment is incomplete'));assert.equal(await p.evaluate(()=>archives.length),0);assert.equal(await p.evaluate(STORE=>!!JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS').completed,STORE),false);await p.close();
+  const p=await pageFor();await ready(p);await p.evaluate(()=>{remoteChange('transtrade_export_v3_operational',state=>{state.shipments.find(s=>s.id==='L-FOCUS').millActuals=[];return state});__focusQA.open('L-FOCUS','output')});await p.locator('#completeLot').click();await p.waitForFunction(()=>document.querySelector('#shipmentFolderMessage.notice.warn')?.textContent.includes('server shipment is incomplete'));assert.equal(await p.evaluate(()=>network.posts.length),0);assert.equal(await p.evaluate(()=>archives.length),0);assert.equal(await p.evaluate(STORE=>!!JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS').completed,STORE),false);await p.close();
  });
  for(const fault of ['rejectCompletion'])await check(fault+' preserves open server lot without posting automatic rollback',async()=>{
-  const p=await pageFor();await ready(p);await p.evaluate(fault=>{window[fault]=true;__focusQA.open('L-FOCUS','output')},fault);await p.locator('#completeLot').click();await p.waitForFunction(()=>alerts.some(s=>s.includes('not confirmed'))||document.querySelector('#shipmentFolderMessage .notice.warn'));
+  const p=await pageFor();await ready(p);await p.evaluate(fault=>{window[fault]=true;__focusQA.open('L-FOCUS','output')},fault);await p.locator('#completeLot').click();await p.waitForFunction(()=>alerts.some(s=>s.includes('not confirmed'))||document.querySelector('#shipmentFolderMessage.notice.warn'));
   assert.equal(await p.evaluate(STORE=>!!JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS').completed,STORE),false);
   const count=await p.evaluate(()=>network.posts.length);await p.evaluate(()=>TT_SHARED_SYNC.saveNow());assert.equal(await p.evaluate(()=>network.posts.length),count);
   await p.evaluate(fault=>window[fault]=false,fault);await p.locator('#completeLot').click();await p.waitForFunction(()=>__focusQA.snapshot().view==='home');assert.equal(await p.evaluate(STORE=>JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS').completed,STORE),true);await p.close();
  });
- await check('Archive failure retains acknowledged completion and records a pending office copy',async()=>{
+ await check('A lost acknowledgement confirms the same final lot, parent and contract with one scoped write',async()=>{
+  const p=await pageFor();await ready(p);await p.evaluate(()=>{
+   remoteChange('transtrade_export_v3_operational',root=>{root.shipments.find(s=>s.id==='P-FOCUS').plannedQty=27;return root});
+   loseCompletionAck=true;__focusQA.open('L-FOCUS','output');
+  });await p.locator('#completeLot').click();
+  await p.waitForFunction(()=>archives.length===1);
+  const {posts,lot,parent,contract,audits}=await p.evaluate(STORE=>{const root=JSON.parse(server.values[STORE]);return{posts:network.posts,lot:root.shipments.find(s=>s.id==='L-FOCUS'),parent:root.shipments.find(s=>s.id==='P-FOCUS'),contract:root.contracts.find(c=>c.id==='CT-FOCUS'),audits:root.audits}},STORE);
+  assert.equal(lot.completed,true);assert.equal(parent.completed,true);assert.equal(contract.status,'Completed');
+  assert.equal(audits.filter(event=>event.area==='Lot'&&event.action==='Completed').length,1);
+  assert.equal(posts.length,1);assert.ok(posts[0].contractChanges);assert.equal(posts[0].value,undefined);
+  await p.close();
+ });
+ await check('Archive failure keeps the lot closed and offers the separate office folder retry',async()=>{
   const p=await pageFor();await ready(p);await p.evaluate(()=>{archiveFail=true;__focusQA.open('L-FOCUS','output')});await p.locator('#completeLot').click();await p.waitForFunction(()=>__focusQA.snapshot().view==='home');
-  const lot=await p.evaluate(STORE=>JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS'),STORE);assert.equal(lot.completed,true);assert.equal(lot.officeArchivePending,true);assert.match(lot.officeArchiveError,/Queue unavailable/);
-  const count=await p.evaluate(()=>network.posts.length);await p.evaluate(()=>TT_SHARED_SYNC.saveNow());assert.equal(await p.evaluate(()=>network.posts.length),count);await p.close();
+  const lot=await p.evaluate(STORE=>JSON.parse(server.values[STORE]).shipments.find(s=>s.id==='L-FOCUS'),STORE);assert.equal(lot.completed,true);assert.match(await p.locator('#main > .notice').innerText(),/Queue Office Folder.*Queue unavailable/);
+  assert.equal(await p.evaluate(()=>network.posts.length),1);await p.close();
  });
  await check('Existing old lot Customs and active BL saves queue partial committed packages; GD survives Customs save',async()=>{
   const p=await pageFor();await ready(p);await p.evaluate(()=>{__focusQA.getState().shipments.find(s=>s.id==='L-FOCUS').commercial.status='Draft';__focusQA.open('L-FOCUS','customs')});await p.locator('#saveCustoms').click();await p.waitForFunction(()=>archives.length>0);

@@ -658,11 +658,18 @@ $sharedBootstrap = <<<'HTML'
     keys.forEach(k=>inFlight.add(k));saveHolds++;waiting();
     try{return await window.TT_MILL_SETTINGS_SAVE.commit({endpoint,access,entries,onConfirmed:row=>{directSet(row.key,row.value);committedValues.set(row.key,row.value);receipts.set(row.key,row.value);keyVersions.set(row.key,row.version);remoteKeys.add(row.key);}});}finally{keys.forEach(k=>inFlight.delete(k));saveHolds--;waiting();}
   }
-  async function commitContractChanges(changes,matches,identity,description){
-    const key=EXPORT_STORE,baseVersion=keyVersions.get(key)??0,label=description||(identity?.kind==='bagOrder'?'Bag Order':'sales contract');
+  async function readExportSaveSnapshot(){
+    if(access.moduleId!=='exports'||!allowed(EXPORT_STORE))throw new Error('The saved Exports records are unavailable.');
+    const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'});
+    const snapshot=await response.json(),value=snapshot.values?.[EXPORT_STORE],version=snapshot.meta?.[EXPORT_STORE]?.version;
+    if(!response.ok||!snapshot.ok||typeof value!=='string'||!Number.isInteger(version))throw new Error(snapshot.error||'The saved Exports records could not be checked.');
+    return {value,version};
+  }
+  async function commitContractChanges(changes,matches,identity,description,expectedVersion){
+    const key=EXPORT_STORE,localVersion=keyVersions.get(key)??0,baseVersion=expectedVersion??localVersion,label=description||(identity?.kind==='bagOrder'?'Bag Order':'sales contract');
     if(access.moduleId!=='exports'||!allowed(key)||inFlight.has(key))throw new Error(`Finish the existing Exports save before saving this ${label}.`);
     const queued=pending.get(key);
-    if(queued!==undefined&&queuedBase.get(key)!==baseVersion)throw new Error(`Reload Exports before saving this ${label}.`);
+    if(queued!==undefined&&(queuedBase.get(key)!==localVersion||(expectedVersion!==undefined&&queued!==exportWorkspaceProjection)))throw new Error(`Reload Exports before saving this ${label}.`);
     if(identity&&identity.baseVersion===undefined){
       const baseline=JSON.parse(committedValues.get(key)||'{}'),guards={};
       if(identity.kind==='bagOrder'){
@@ -692,8 +699,8 @@ $sharedBootstrap = <<<'HTML'
         value=saved.value;version=saved.keyVersion;
       }catch(error){
         // A lost acknowledgement is a read-only check of the exact intended record.
-        const snapshot=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'}).then(response=>response.ok?response.json():null).catch(()=>null);
-        value=snapshot?.values?.[key];version=snapshot?.meta?.[key]?.version;
+        const snapshot=await readExportSaveSnapshot().catch(()=>null);
+        value=snapshot?.value;version=snapshot?.version;
         if(typeof value!=='string'||!Number.isInteger(version)||version<baseVersion||!matches(value))throw error;
       }
       if(pending.get(key)!==queued)throw new Error(`The ${label} was saved. Reload Exports to see the confirmed version.`);
@@ -702,7 +709,7 @@ $sharedBootstrap = <<<'HTML'
       return identity?value:true;
     }finally{inFlight.delete(key);saveHolds--;waiting();}
   }
-  window.TT_SHARED_SYNC={deleteMillRecord,inspectLegacy,recoverLegacy,commitContractChanges,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,saveContainerLoading,syncSavedContainerLoading,bridgeContainerLoading:millToExports,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
+  window.TT_SHARED_SYNC={deleteMillRecord,inspectLegacy,recoverLegacy,commitContractChanges,readExportSaveSnapshot,commitMillSettings,readVersion:key=>keyVersions.get(key)??null,commitOtherBagReceipt,commitMillAction,commitProduction,commitBagReceipt,appendMillBill,amendMillBill,flush,saveNow,saveContainerLoading,syncSavedContainerLoading,bridgeContainerLoading:millToExports,refresh:refreshNow,projectExportWorkspace,bridge,poll:checkInbound,hold:()=>{saveHolds++;waiting();let released=false;return()=>{if(!released){released=true;saveHolds--;waiting()}}},readCommitted:key=>committedValues.get(key)??null,confirmExportSave:async(attempted,matches)=>{
     if(access.moduleId!=='exports'||!allowed(EXPORT_STORE)||typeof matches!=='function')return false;
     const response=await fetch(endpoint+'?asset_refs=1&r='+Date.now(),{credentials:'same-origin',cache:'no-store'}),snapshot=await response.json();
     const value=snapshot.values?.[EXPORT_STORE],version=snapshot.meta?.[EXPORT_STORE]?.version;
