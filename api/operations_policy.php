@@ -336,6 +336,10 @@ function operations_pohanch_arrival_effect(array $user,array $before,array $next
             if ((float)$measured<=$freeMoisture&&((float)($slip['moistureKat']??0)!==0.0||(float)($slip['moistureKatKg']??0)!==0.0))
                 throw new DomainException('Moisture KAT must be zero within the agreed SODA tolerance.');
         }
+        if(array_key_exists('moistureKatPerBagKg',$slip)){
+            if(!is_numeric($row['bags']??null)||(float)$row['bags']!==(float)($slip['bags']??-1))throw new DomainException('Use the saved Arrival List bag count for moisture KAT.');
+            if(pohanch_moisture_total_kg($slip)>=(float)($slip['payableWeight']??0))throw new DomainException('Moisture KAT must leave positive billable weight.');
+        }
         $fields=['broken','brokenKat','moistureKatKg','damageKat','chalkyKat','paddyKat'];
         foreach($fields as $field){
             $value=$slip[$field]??'';
@@ -412,6 +416,14 @@ function operations_validate_pohanch_identity(string $key,string $oldJson,string
     $old=json_decode($oldJson?:'[]',true,512,JSON_THROW_ON_ERROR);$next=json_decode($nextJson,true,512,JSON_THROW_ON_ERROR);
     if(!is_array($old)||!array_is_list($old)||!is_array($next)||!array_is_list($next))throw new DomainException('Pohanch records must be a list.');
     $original=[];foreach($old as $row)if(is_array($row)&&isset($row['id']))$original[(string)$row['id']]=$row;
+    require_once __DIR__.'/soda_moisture.php';
+    foreach($next as $row){
+        if(!is_array($row))continue;
+        $prior=$original[(string)($row['id']??'')]??null;
+        if($prior&&operations_same_value($prior,$row))continue;
+        if($prior&&array_key_exists('moistureKatPerBagKg',$prior)&&!array_key_exists('moistureKatPerBagKg',$row))throw new DomainException('A per-bag moisture KAT cannot be converted back to a historical truck-total record.');
+        if(array_key_exists('moistureKatPerBagKg',$row)&&pohanch_moisture_total_kg($row)>=(float)($row['payableWeight']??0))throw new DomainException('Moisture KAT must leave positive billable weight.');
+    }
     $groups=[];foreach($next as $row)if(is_array($row)&&trim((string)($row['queueId']??''))!=='')$groups[(string)$row['queueId']][]=$row;
     foreach($groups as $rows){if(count($rows)<2)continue;foreach($rows as $row){$prior=$original[(string)($row['id']??'')]??null;if(!$prior||(string)($prior['queueId']??'')!==(string)$row['queueId'])throw new DomainException('A Pohanch already exists for this Arrival List truck. Open the saved Pohanch instead of creating another.');}}
 }

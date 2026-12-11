@@ -16,6 +16,14 @@ try {
         'commodity'=>'RICE','locationId'=>'mill-1','unloadingDate'=>'2026-11-09','purchaseRate'=>99,
         'payableWeight'=>50500,'moistureKatKg'=>10,'brokenKat'=>75,'bags'=>500];
     $actor = ['id'=>10,'full_name'=>'Fixture operator'];
+    require_once dirname(__DIR__,2).'/api/soda_moisture.php';
+    $sample=array_replace($row,['bags'=>320,'payableWeight'=>31690,'moistureKatPerBagKg'=>2,'moistureKatKg'=>640]);
+    check(pohanch_moisture_total_kg($sample)===640.0,'Per-bag KAT must total 640 kg.');
+    check(pohanch_moisture_total_kg($row)===10.0,'Historical total KAT must remain unchanged.');
+    $computed=pr_receipt_values($sample,['commodity'=>'RICE']);
+    check($computed['kg']-$computed['moistureKg']===31050.0,'Billable quantity should be 31050 kg.');
+    try{pohanch_moisture_total_kg(array_replace($sample,['moistureKatKg'=>2]));throw new RuntimeException('Accepted inconsistent total');}catch(DomainException $e){}
+
     $marked = pr_stamp_receipt_requests('[]',json_encode([$row]),['id'=>'arrival-1'],$actor);
     $record = json_decode($marked,true)[0];
     check($record[PR_RECEIPT_MARKER] === ['userId'=>10,'name'=>'Fixture operator'], 'Marker was not created.');

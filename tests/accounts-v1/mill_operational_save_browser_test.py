@@ -266,7 +266,7 @@ def run():
             identity=mill.evaluate("selectedPurchaseProduct()")
             ledger=json.loads(books.read_text());ledger['purchaseSodas']={'PS-FIXTURE':dict(identity,id='PS-FIXTURE',sodaNo='26001',entity='TTI',commodity='RICE',status='Open',readyRoute='DELIVER_TO_STOCK',locationName='TTI Rice Mills',locationId='mills-1',broker='',party='Fixture supplier',qtyFromKg=10000,qtyToKg=10000,ratePerKg=10,rate=10,rateUnit='KG',sodaDate='2026-10-01')};books.write_text(json.dumps(ledger))
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();mill.evaluate("openPanel('arrival')")
-            mill.locator('#arrivalQueue').select_option(str(queue[0]['id']));mill.locator('#arrivalSoda option[value="26001"]').wait_for(state='attached');mill.locator('#arrivalSoda').select_option('26001');mill.locator('#karachiWeight').fill('990');mill.evaluate("qVariety.selectedIndex=qVariety.options.length-1")
+            mill.locator('#arrivalQueue').select_option(str(queue[0]['id']));mill.locator('#arrivalSoda option[value="26001"]').wait_for(state='attached');mill.locator('#arrivalSoda').select_option('26001');mill.locator('#arrivalMoistureKat').fill('0');mill.locator('#karachiWeight').fill('990');mill.evaluate("qVariety.selectedIndex=qVariety.options.length-1")
             assert mill.locator('#unloadingDate').input_value()==queue[0]['date']
             context.unroute('**/api/operations.mysql.php?asset_refs=1',lose_ack);blocked[0]=True;context.route('**/api/operations.mysql.php?asset_refs=1',intercept)
             save_dialog=mill.locator('dialog[data-pohanch-save-dialog]')
@@ -309,8 +309,9 @@ def run():
             assert updated_accounts['journals'][receipt_id]['meta']['payableWeightKg']==985
             assert updated_accounts['journals'][receipt_id]['totalDebit']<initial_accounts['journals'][receipt_id]['totalDebit']
             arrival=json.loads(context.request.get(base+'/api/operations.mysql.php').json()['values']['tt30queue'])[0]
-            assert [float(arrival[k]) for k in ('broken','moistureKatKg','damageKat','chalkyKat','paddyKat')]==[38,4.25,3,5,2]
-            assert [float(amended[0][k]) for k in ('broken','moistureKatKg','damageKat','chalkyKat','paddyKat')]==[38,4.25,3,5,2]
+            assert [float(arrival[k]) for k in ('broken','moistureKatKg','damageKat','chalkyKat','paddyKat')]==[38,4.25*float(amended[0]['bags']),3,5,2]
+            assert [float(amended[0][k]) for k in ('broken','moistureKatKg','damageKat','chalkyKat','paddyKat')]==[38,4.25*float(amended[0]['bags']),3,5,2]
+            assert float(amended[0]['moistureKatPerBagKg'])==4.25
             # A Create-only Mill operator can search saved data and confirm printing,
             # while the canonical Pohanch stays available for authorized reprints.
             staff=browser.new_context()

@@ -115,7 +115,8 @@ function pr_receipt_values(array $slip, array $soda): array {
     }
     $kg = pr_number($slip['payableWeight'] ?? null);
     $rate = pr_number($slip['purchaseRate'] ?? null);
-    $moistureKg = $commodity === 'RICE' ? pr_number($slip['moistureKatKg'] ?? null) : 0;
+    require_once __DIR__.'/soda_moisture.php';
+    $moistureKg = $commodity === 'RICE' ? pohanch_moisture_total_kg($slip) : 0;
     $fields = ['brokenKat','damageKat','chalkyKat','paddyKat'];
     if ($commodity !== 'RICE') $fields[] = 'moistureKat';
     $kat = array_sum(array_map(static fn(string $field): float => pr_number($slip[$field] ?? null), $fields));
