@@ -54,6 +54,8 @@ function tt_bill_pohanch_kat(array $index,string $sourceKey,array $meta): ?array
     }
     if (!is_finite($weight)||$weight<=0||$kat['moistureKatKg']>=$weight)
         throw new InvalidArgumentException('Review the accepted weight and moisture KAT on the saved Pohanch.');
+    require_once __DIR__.'/soda_moisture.php';
+    $kat['moistureKatKg']=pohanch_moisture_total_kg($row);
     $kat['rateKatPaisa']=$kat['brokenKat']+$kat['damageKat']+$kat['chalkyKat']+$kat['paddyKat'];
     return $kat;
 }
