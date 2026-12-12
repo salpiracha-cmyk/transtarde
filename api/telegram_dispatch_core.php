@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/mill_recovery_core.php';
 require_once __DIR__.'/telegram_alerts_core.php';
 require_once __DIR__.'/discord_alerts_core.php';
+require_once __DIR__.'/discord_production_tables.php';
 require_once __DIR__.'/social_alerts_reports.php';
 require_once __DIR__.'/telegram_report_files.php';
 require_once __DIR__.'/telegram_production_reports.php';
@@ -56,8 +57,31 @@ function tg_loading_key(string $shipmentId,array $container): string {
     return 'loading-row|'.tg_hash([$shipmentId,'legacy',(string)($container['container']??''),
         (string)($container['date']??$container['gateTime']??''),(string)($container['truck']??'')]);
 }
-function tg_notification_jobs(array $ops, array $state, DateTimeImmutable $now): iterable {
+function tg_saved_production_jobs(array $ops,array $state,string $today,bool $inline): iterable {
+    foreach(tg_rows($ops,'tt30prod') as $run) {
+        if(empty($run['id']))continue;
+        $key='production|'.($run['entity']??'TTI').'|'.$run['id'];
+        if (!$inline && mr_is_calculated($run) && empty($run['shiftEntriesComplete'])) continue;
+        $hash=tg_hash($run);
+        $savedAt=strtotime((string)($run['updatedAt']??$run['createdAt']??''));
+        if (!isset($state['observed'][$key]) && ($run['date']??'')<$today
+            && ($savedAt===false || $savedAt<($state['since']??PHP_INT_MAX))) continue;
+        if(($state['observed'][$key]??null)===$hash)continue;
+        if($inline){
+            foreach(tt_discord_production_table_jobs($key,$hash,tt_discord_production_messages($run)) as $job)yield $job;
+            continue;
+        }
+        $report=mr_report([$run],['entity'=>$run['entity']??'TTI','mode'=>'daily','from'=>$run['date'],'to'=>$run['date']],stockValues:$ops['values']??[]);
+        if(!$report['groups'])continue;
+        $report['title']='Saved Shift Production and Recovery';
+        $report['reference']=($run['date']??'').' | '.($run['shift']??'').' | '.($run['millName']??'');
+        yield ['key'=>$key,'hash'=>$hash,'report'=>$report,'caption'=>$report['title'].' | '.$report['reference']];
+    }
+}
+
+function tg_notification_jobs(array $ops, array $state, DateTimeImmutable $now,string $platform='telegram'): iterable {
     $today=$now->format('Y-m-d');$clock=$now->format('H:i');
+    if($platform==='discord')foreach(tg_saved_production_jobs($ops,$state,$today,true) as $job)yield $job;
     $arrivals=array_values(array_filter(tg_rows($ops,'tt30queue'),static fn($r)=>($r['date']??'')===$today&&empty($r['deleted'])));
     usort($arrivals,static fn($a,$b)=>strcmp((string)($a['id']??''),(string)($b['id']??'')));
     if($clock>='10:00') {
@@ -103,21 +127,7 @@ function tg_notification_jobs(array $ops, array $state, DateTimeImmutable $now):
             (string)($audit['contractRef']??''),(string)(($audit['changeSummary']??'')?:($audit['detail']??'')),(string)($audit['at']??''),
         ]))];
     }
-    foreach(tg_rows($ops,'tt30prod') as $run) {
-        if(empty($run['id']))continue;
-        $key='production|'.($run['entity']??'TTI').'|'.$run['id'];
-        if (mr_is_calculated($run) && empty($run['shiftEntriesComplete'])) continue;
-        $hash=tg_hash($run);
-        $savedAt=strtotime((string)($run['updatedAt']??$run['createdAt']??''));
-        if (!isset($state['observed'][$key]) && ($run['date']??'')<$today
-            && ($savedAt===false || $savedAt<($state['since']??PHP_INT_MAX))) continue;
-        if(($state['observed'][$key]??null)===$hash)continue;
-        $report=mr_report([$run],['entity'=>$run['entity']??'TTI','mode'=>'daily','from'=>$run['date'],'to'=>$run['date']],stockValues:$ops['values']??[]);
-        if(!$report['groups'])continue;
-        $report['title']='Saved Shift Production and Recovery';
-        $report['reference']=($run['date']??'').' | '.($run['shift']??'').' | '.($run['millName']??'');
-        yield ['key'=>$key,'hash'=>$hash,'report'=>$report,'caption'=>$report['title'].' | '.$report['reference']];
-    }
+    if($platform!=='discord')foreach(tg_saved_production_jobs($ops,$state,$today,false) as $job)yield $job;
     foreach(tg_loading_sources($ops) as $shipment) {
         $containers=(array)($shipment['containers']??[]);
         $sid=(string)($shipment['_ttShipmentId']??$shipment['id']??'');
@@ -322,13 +332,28 @@ function tg_dispatch(bool $initialize=false,string $platform='telegram'): array 
             tg_state_save($path,$state);
         }
         $delivered=0;$errors=0;$morning=null;
-        $jobs=(static function()use($ops,$state,$now,$config): iterable {
-            yield from tg_notification_jobs($ops,$state,$now);
-            yield from tt_social_optional_jobs($config['reports']??[],$now);
+        $jobs=(static function()use($ops,$state,$now,$config,$platform): iterable {
+            yield from tg_notification_jobs($ops,$state,$now,$platform);
+            foreach(tt_social_optional_jobs($config['reports']??[],$now) as $job){
+                if($platform==='discord'&&$job['optionalReport']==='mill-daily-production'){
+                    if(($state['sent'][$job['key']]['hash']??null)===$job['hash'])continue;
+                    $date=$now->modify('-1 day')->format('Y-m-d');
+                    $messages=[];
+                    foreach(tg_rows($ops,'tt30prod') as $run){
+                        if(($run['date']??'')===$date&&in_array($run['entity']??'TTI',['TTI','BRM'],true))
+                            array_push($messages,...tt_discord_production_messages($run,'Daily Production'));
+                    }
+                    if(!$messages)$messages[]='Daily Production | '.$date."\nNo saved production for TTI or BRM.";
+                    yield from tt_discord_production_table_jobs($job['key'],$job['hash'],$messages);
+                }else yield $job;
+            }
         })();
         foreach($jobs as $job) {
             if(($state['sent'][$job['key']]['hash']??null)===$job['hash'])continue;
             if($delivered>=20||tt_social_config($platform)!==$config)break;
+            foreach($job['requiresParts']??[] as $partKey){
+                if(($state['sent'][$partKey]['hash']??null)!==$job['hash'])continue 2;
+            }
             if(isset($state['pending'][$job['key']])||isset($state['pending'][$job['legacyKey']??''])) {
                 if(str_starts_with($job['key'],'arrivals-summary|'))break;
                 continue;
@@ -381,9 +406,11 @@ function tg_dispatch(bool $initialize=false,string $platform='telegram'): array 
 }
 
 
-function tt_social_dispatch_all(bool $initialize=false): array {
+function tt_social_dispatch_all(bool $initialize=false,bool $discordFirst=false): array {
     $results=[];$errors=0;
-    foreach(tt_social_platforms() as $platform=>$label) {
+    $platforms=tt_social_platforms();
+    if($discordFirst)$platforms=['discord'=>$platforms['discord']]+$platforms;
+    foreach($platforms as $platform=>$label) {
         try {
             $results[$platform]=tg_dispatch($initialize||$platform==='discord',$platform);
             $errors+=(int)($results[$platform]['errors']??0);
