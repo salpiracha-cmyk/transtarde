@@ -37,21 +37,32 @@ $discord=array_values(array_filter(iterator_to_array(tg_notification_jobs($ops,$
     static fn($job)=>str_starts_with($job['key'],'production|')));
 check(count($discord)===1&&!isset($discord[0]['report']),'A saved Discord shift sends an inline message before the daily schedule.');
 $inline=$discord[0]['text'];
-foreach(['Provisional','Input (calculated)','1,500','100.00%','Ready rice total','1,000','66.67%','B2','500','33.33%'] as $value)
+foreach(['Provisional','Calculated input','1,500','100.00%','Ready rice','1,000','66.67%','B2','500','33.33%'] as $value)
     check(str_contains($inline,$value),'Discord production table must show '.$value);
+check(substr_count($inline,'Ready rice')===1&&str_contains($inline,'Emrooz'),'A single ready brand must not duplicate the total.');
+$table=explode("```",$inline)[1];
+foreach(explode("\n",$table) as $line)check(mb_strwidth($line)<=26,'Mobile table lines must fit 26 columns.');
+$phone=tt_discord_production_messages(array_replace($run,['rows'=>[
+    ['product'=>'Ready Rice — emrooz','systemKg'=>33600],['product'=>'B2 — LOCAL','systemKg'=>18000],
+    ['product'=>'CSR','systemKg'=>400],['product'=>'B2 CSR','systemKg'=>150],['product'=>'Powder','systemKg'=>800],
+    ['product'=>'Stone / Sutli / Dust','systemKg'=>5],
+]]))[0];
+check(str_contains($phone,'52,955')&&str_contains($phone,'33,600')&&str_contains($phone,'63.45%')
+    &&str_contains($phone,'Stone/')&&str_contains($phone,'Sutli/Dust'),'The phone layout keeps the sample weights, recovery and full product names.');
+foreach(explode("\n",explode("```",$phone)[1]) as $line)check(mb_strwidth($line)<=26,'The phone sample must fit 26 columns.');
 $recorded=$state;$recorded['observed'][$discord[0]['key']]=$discord[0]['hash'];
 check(!iterator_to_array(tg_saved_production_jobs($ops,$recorded,'2026-11-07',true)),'An unchanged saved shift must not send again.');
 $many=$run;$many['rows']=array_map(static fn($index)=>['product'=>'By-product '.$index,'bags'=>1,'bagWeight'=>50],range(1,65));
 $pages=tt_discord_production_messages($many);
 check(count($pages)>1&&max(array_map('mb_strlen',$pages))<1900,'Long production tables must remain within the inline limit.');
-check(str_contains(implode("\n",$pages),'By-product 65'),'Every product must appear in the inline table.');
+check(str_contains(implode("\n",$pages),"\n 65\n"),'Every product must appear in the inline table.');
 $parts=iterator_to_array(tt_discord_production_table_jobs('fixture','hash',$pages));
 check(end($parts)['requiresParts']===array_column(array_slice($parts,0,-1),'key'),'A multi-part table is complete only after every part is sent.');
 $ops['values']['tt30prod']=json_encode([$run]);
 $finished=iterator_to_array(tg_saved_production_jobs($ops,$recorded,'2026-11-07',true));
-check(count($finished)===1&&str_contains($finished[0]['text'],"\nComplete\n"),'Completing an already announced provisional shift sends its updated table.');
+check(count($finished)===1&&str_contains($finished[0]['text'],"\nComplete ·"),'Completing an already announced provisional shift sends its updated table.');
 $missing=tt_discord_production_messages(array_replace($run,['inputBasis'=>'MEASURED','actualInputKg'=>0]))[0];
-check(str_contains($missing,'Input (recorded)')&&!str_contains($missing,'100.00%'),'A missing input never creates a calculated rate.');
+check(str_contains($missing,'Recorded input')&&!str_contains($missing,'100.00%'),'A missing input never creates a calculated rate.');
 $jobs=iterator_to_array(tg_notification_jobs($ops,$state,$now));
 $pdfs=array_values(array_filter($jobs,static fn($j)=>isset($j['report'])));
 check(count($pdfs)===1&&$pdfs[0]['report']['totals']['readyKg']===1000.0,'A late saved prior-day shift must send its actual production.');
