@@ -39,8 +39,8 @@ function operations_bag_order_read(array $user,array $values): array {
     return ['issuedBagOrders'=>json_decode(tt_inv_artwork_json(tt_inv_json($rows)),true,512,JSON_THROW_ON_ERROR)];
 }
 
-function operations_respond(array $data, int $status = 200): never {
-    operations_social_after_save($data,$status);
+function operations_respond(array $data, int $status = 200,bool $productionSaved=false): never {
+    operations_social_after_save($data,$status,$productionSaved);
     if(($_GET['asset_refs']??'')==='1'){
         if(isset($data['values']))foreach($data['values']as$key=>$json)if(is_string($json))$data['values'][$key]=tt_inv_artwork_json($json);
         if(isset($data['value'])&&is_string($data['value']))$data['value']=tt_inv_artwork_json($data['value']);
@@ -101,7 +101,7 @@ function operations_public_value(string $key,string $value,array $actor=[],array
     return (string)$visible['values'][$key];
 }
 
-function operations_social_after_save(array $data, int $status): void {
+function operations_social_after_save(array $data, int $status,bool $productionSaved=false): void {
     if($status>=300||empty($data['ok'])||($_SERVER['REQUEST_METHOD']??'GET')!=='POST'||!isset($data['revision']))return;
     // Intermediate wizard saves must not launch a full social-report scan.
     // Keep the durable audit and let normal issued/started events dispatch.
@@ -115,13 +115,13 @@ function operations_social_after_save(array $data, int $status): void {
     }
     if(!is_file(TT_DATA_DIR.'/telegram-dispatch.json')&&!is_file(TT_DATA_DIR.'/discord-alerts.json'))return;
     if(!function_exists('fastcgi_finish_request')&&!function_exists('litespeed_finish_request'))return;
-    register_shutdown_function(static function(): void {
+    register_shutdown_function(static function()use($productionSaved): void {
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         if(function_exists('fastcgi_finish_request'))fastcgi_finish_request();
         elseif(function_exists('litespeed_finish_request'))litespeed_finish_request();
         try {
             require_once __DIR__.'/telegram_dispatch_core.php';
-            if(!empty(tt_social_dispatch_all()['errors']))error_log('Social media background delivery requires retry.');
+            if(!empty(tt_social_dispatch_all(discordFirst:$productionSaved)['errors']))error_log('Social media background delivery requires retry.');
         } catch(Throwable) { error_log('Social media background delivery requires retry.'); }
     });
 }
@@ -895,7 +895,7 @@ function operations_file_fallback(array $user): never {
     if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($old,(string)($store['values'][$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly??false,(string)($store['values'][$key]??$value));
-    operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'updatedAt'=>gmdate('c'),'value'=>operations_public_value($key,(string)($store['values'][$key]??$value),$user,(array)$store['values']), 'related'=>operations_related($store['values'],$store['meta'],$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$old,(string)($store['values'][$key]??$value),$user) + operations_local_sales_postings($key,$old,(string)($store['values'][$key]??$value),$user));
+    operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'updatedAt'=>gmdate('c'),'value'=>operations_public_value($key,(string)($store['values'][$key]??$value),$user,(array)$store['values']), 'related'=>operations_related($store['values'],$store['meta'],$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$old,(string)($store['values'][$key]??$value),$user) + operations_local_sales_postings($key,$old,(string)($store['values'][$key]??$value),$user),200,$key==='tt30prod');
 }
 
 try {
@@ -1115,7 +1115,7 @@ try {
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($oldPayload,(string)($nextValues[$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     if($inventoryLock){$release=$db->prepare('SELECT RELEASE_LOCK(?)');$release->execute(['tt_inventory_'.substr(hash('sha256',operations_env('DB_NAME')),0,24)]);$inventoryLock=false;}
     pr_try_saved_receipt($key,$arrivalBefore,$printOnly,(string)($nextValues[$key]??$value));
-    operations_respond(['ok' => true, 'revision' => $version, 'keyVersion' => $version, 'updatedAt' => gmdate('c'), 'value' => operations_public_value($key,(string)($nextValues[$key]??$value),$user,array_replace($scopeValues,$nextValues)), 'related'=>operations_related(array_replace($scopeValues,$nextValues),$productionMeta,$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$oldPayload,(string)($nextValues[$key]??$value),$user) + operations_local_sales_postings($key,$oldPayload,(string)($nextValues[$key]??$value),$user));
+    operations_respond(['ok' => true, 'revision' => $version, 'keyVersion' => $version, 'updatedAt' => gmdate('c'), 'value' => operations_public_value($key,(string)($nextValues[$key]??$value),$user,array_replace($scopeValues,$nextValues)), 'related'=>operations_related(array_replace($scopeValues,$nextValues),$productionMeta,$user,$key===TT_INV_CONFIRMATIONS?['tt32stockadj']:($arrivalBefore!==null?['tt30queue']:(in_array($key,['tt30prod','tt32stockadj'],true)?['tt36bagissues','tt30prodaudit','tt32labourfeed']:[])))]+(empty($receipt)?[]:['contractReceipt'=>$receipt])+operations_labour_posting($key,$oldPayload,(string)($nextValues[$key]??$value),$user) + operations_local_sales_postings($key,$oldPayload,(string)($nextValues[$key]??$value),$user),200,$key==='tt30prod');
 } catch (DomainException|InvalidArgumentException $e) {
     if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
     lsc_unlock($localSalesLock??null);

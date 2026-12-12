@@ -138,7 +138,8 @@ ob_start();
 
 <section aria-labelledby="reports-heading">
 <h2 id="reports-heading">Optional <?=$h($label)?> reports</h2>
-<p>Choose which PDFs to send daily at <strong>11:00 a.m. Pakistan time</strong>. Each report shows its date range and source.</p>
+<p>Choose reports to send daily at <strong>11:00 a.m. Pakistan time</strong>. Each report shows its date range and source.</p>
+<?php if($platform==='discord'): ?><p>Saved production shifts appear in Discord immediately as tables, including provisional shifts. The optional Daily Production report also uses tables.</p><?php endif; ?>
 <?php if(!$connected): ?><p>Save a connection below to choose reports for this platform.</p><?php endif; ?>
 <form method="post" action="<?=$h($return)?>">
 <input type="hidden" name="csrf" value="<?=$csrf?>">
