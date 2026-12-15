@@ -640,6 +640,10 @@ function sac_expense_history_only(array $s,string $entity):array {
 function sac_household_assignment_issue(array $line,array $accounts):string {
  $labels=['SHARED'=>'Combined Home Expense','FAM-SALMAN'=>'SRP Home Expense','FAM-TALHA'=>'Talha Home Expense','FAM-TAYYAB'=>'Tayyab Home Expense','FAM-ABU'=>'ARP Expense'];
  $saved=trim((string)($line['expenseFor']??''));
+ // Existing household staff cost lines already report in Combined Home.
+ if($saved===''&&trim((string)($line['subaccountId']??''))===''&&
+    ($line['category']??'')==='HOME_STAFF'&&in_array((string)($line['account']??''),['6210','6220'],true)&&
+    ($line['accountingTreatment']??'STAFF_COST')==='STAFF_COST')$saved='SHARED';
  if($saved!==''&&!isset($labels[$saved]))return 'The saved household assignment is unrecognized.';
  $linked='';$seen=[];
  $id=trim((string)($line['subaccountId']??''));

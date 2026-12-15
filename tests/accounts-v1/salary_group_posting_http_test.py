@@ -98,6 +98,9 @@ with tempfile.TemporaryDirectory(prefix='salary-month-qa-') as temp:
         assert cash==1250,cash
         assert draft('Cara',0)[0]==200
         assert group('HOME_STAFF')[0]==200
+        household_cost=[line for j in saved()['journals'].values() for line in j['lines']
+                        if line.get('salaryMasterId')=='Cara' and line['account'] in ('6210','6220')]
+        assert household_cost and all(line.get('expenseFor')=='SHARED' for line in household_cost),household_cost
         before=saved();status,closed=request({'action':'close_salary_month','version':request()[1]['salarySheet']['version']});assert status==200,closed
         after=saved();assert after['journals']==before['journals'];assert after['salaryAdvances']==before['salaryAdvances'];assert closed['salarySheet']['status']=='Completed'
         assert request({'action':'close_salary_month','version':0})[0]==200;assert saved()==after
