@@ -19,9 +19,9 @@ with tempfile.TemporaryDirectory(prefix='tg-pending-fi-') as directory:
  with_fi={**store,'exportReceipts':{**store['exportReceipts'],'R1':posted,'R2':{**posted,'id':'R2','date':'2026-07-01','tgPaymentId':''}},'journals':{'J1':{'entity':'TTI','status':'Posted'}}}
  path.write_text(json.dumps(with_fi))
  operations=root/'data/operations.json'
- def save_fi(amount,saved=True,mirrored=True):
+ def save_fi(amount,saved=True,mirrored=True,date='2026-09-02'):
   allocation={'id':'A1','lotId':'LOT1','contractRef':'C1','amount':amount}
-  fi={'id':'FI1','number':'F-1','date':'2026-09-02','exporter':'TTI','customer':'TG','currency':'USD','value':35,'allocations':[allocation]}
+  fi={'id':'FI1','number':'F-1','date':date,'exporter':'TTI','customer':'TG','currency':'USD','value':35,'allocations':[allocation]}
   customs={'saved':saved,'exporter':'TTI','invoiceNo':'INV1','currency':'USD','fiAllocations':[{'fiId':'FI1','allocationId':'A1','amount':amount}] if mirrored else []}
   exports={'fi':[fi],'shipments':[{'id':'LOT1','contractRef':'C1','seller':'TG','customs':customs}]}
   operations.write_text(json.dumps({'values':{'transtrade_export_v3_operational':json.dumps(exports)}}))
@@ -31,6 +31,17 @@ with tempfile.TemporaryDirectory(prefix='tg-pending-fi-') as directory:
  save_fi(20);assert pending_amounts()=={'TG1':60,'R1-1':15,'R2-1':35}
  save_fi(35,saved=False);assert pending_amounts()['R1-1']==35
  save_fi(35,mirrored=False);assert pending_amounts()['R1-1']==35
+ confirmed=root/'data/receipt-history-invoice-references.json'
+ reference={'entity':'TTI','receiptId':'R1','bankAdviceRef':'AD1','fiNumber':'F-1'}
+ save_fi(35,date='2026-09-20');assert pending_amounts()=={'TG1':60,'R1-1':35,'R2-1':35}
+ confirmed.write_text(json.dumps([reference]))
+ assert pending_amounts()=={'TG1':60,'R2-1':35}
+ save_fi(20,date='2026-09-20');assert pending_amounts()=={'TG1':60,'R1-1':15,'R2-1':35}
+ save_fi(35,saved=False,date='2026-09-20');assert pending_amounts()['R1-1']==35
+ save_fi(35,date='2026-09-20')
+ confirmed.write_text(json.dumps([{**reference,'bankAdviceRef':'OTHER'}]))
+ assert pending_amounts()['R1-1']==35
+ confirmed.unlink()
  operations.unlink()
  path.write_text(json.dumps(store))
  request({'role':'Exports','permissions':{'Exports':{'reports':['View']}}},expected=403);request(method='POST',expected=405)

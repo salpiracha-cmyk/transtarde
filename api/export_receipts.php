@@ -248,13 +248,8 @@ function er_write_export_receipts_to_ops(array $receipt): void {
 try{
     $user=tt_require_login();if(!tt_user_can_open_module($user,'Accounts'))er_respond(['ok'=>false,'error'=>'Accounts permission required.'],403);
     if($_SERVER['REQUEST_METHOD']==='GET'){if(!tt_user_can_module_action($user,'Accounts','customer','View')&&!tt_user_can_module_action($user,'Accounts','cashbank','View'))er_respond(['ok'=>false,'error'=>'Customer or Cash / Bank View permission required.'],403);$entity=er_entity((string)($_GET['entity']??'TTI'));if(function_exists('tt_user_can_access_entity')&&!tt_user_can_access_entity($user,$entity,'View'))er_respond(['ok'=>false,'error'=>'Company View permission required.'],403);tt_require_report_capacity();$store=er_read_accounts();$root=er_operations_root();$store=tt_fi_advice_project($store,$root);try{er_reconcile_export_receipts($store,$root);}catch(Throwable $syncError){error_log('Export receipt background projection retry: '.$syncError->getMessage());}$includeSavedCarry=false;if(!empty($store['carryForwardShipments'])){require_once __DIR__.'/carry_forward_core.php';$includeSavedCarry=cf_management($user,$entity)&&cf_management($user,'TG');}$sources=er_sources($store,$entity,$includeSavedCarry);$masters=array_values(er_master_rows());
-        $confirmedDisplayLinks = [];
-        try {
-            $references = tt_fi_advice_read_json(TT_DATA_DIR.'/receipt-history-invoice-references.json');
-            if ($references) $confirmedDisplayLinks = tt_confirmed_receipt_invoice_display($store, $root, $references, $entity);
-        } catch (Throwable $displayError) {
-            error_log('Receipt history display references could not be loaded.');
-        }
+        $references = tt_confirmed_receipt_invoice_references();
+        $confirmedDisplayLinks = $references ? tt_confirmed_receipt_invoice_display($store, $root, $references, $entity) : [];
         $receipts = [];
         foreach ((array)$store['exportReceipts'] as $r) {
             if (!is_array($r) || ($r['entity'] ?? '') !== $entity) continue;
