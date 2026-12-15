@@ -80,6 +80,21 @@ with tempfile.TemporaryDirectory(prefix='fi-advice-qa-') as temp:
         save_fis([dict(fi,exporter='BRM')])
         assert get('fi_credit_advice.php')[1]['links']=={},'Entity-restricted Exports user sees no BRM tags'
         assert books.read_bytes()==original,'Read-only tagging must not rewrite Accounts, journal amounts or revisions'
+        historical=dict(receipt,date='2026-07-03',foreignAmount=100000)
+        books.write_text(json.dumps({**store,'exportReceipts':{'ER1':historical}}))
+        historical_books=books.read_bytes()
+        save_fis([fi])
+        assert get('fi_credit_advice.php')[1]['links']['F1']['status']=='Unmatched'
+        references=root/'data/receipt-history-invoice-references.json'
+        confirmed={'entity':'TTI','receiptId':'ER1','fiNumber':'FI-QA-1','bankAdviceRef':'QA-ADVICE'}
+        references.write_text(json.dumps([confirmed]))
+        status,result=get('fi_credit_advice.php?exports_only=1')
+        assert status==200 and result['links']['F1']['status']=='Matched',result
+        assert result['links']['F1']['bankAdviceRef']=='QA-ADVICE' and result['links']['F1']['receiptDate']=='2026-07-03'
+        assert 'fiTag' not in get('export_receipts.php?entity=TTI')[1]['receipts'][0],'Confirmed display does not change the automatic Accounts matcher'
+        references.write_text(json.dumps([{**confirmed,'bankAdviceRef':'OTHER'}]))
+        assert get('fi_credit_advice.php')[1]['links']['F1']['status']=='Unmatched'
+        assert books.read_bytes()==historical_books,'Confirmed FI labels must not change Accounts'
         print('Automatic FI tags: actual Exports, credit advice, ledger, voucher and search endpoints passed')
     finally:
         server.terminate();server.wait(timeout=5)
