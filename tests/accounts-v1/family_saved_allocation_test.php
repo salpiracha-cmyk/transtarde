@@ -57,6 +57,11 @@ $cases=[
  'linked-talha'=>['subaccountId'=>'TTI-HOME-FAM-TALHA'],
  'linked-tayyab'=>['subaccountId'=>'TTI-HOME-FAM-TAYYAB'],
  'linked-arp'=>['subaccountId'=>'TTI-ARP-DETAIL'],
+ 'historical-household-payroll'=>['account'=>'6210','category'=>'HOME_STAFF','accountingTreatment'=>'STAFF_COST'],
+ 'household-allowance'=>['account'=>'6220','category'=>'HOME_STAFF'],
+ 'new-household-payroll'=>['account'=>'6210','category'=>'HOME_STAFF','expenseFor'=>'SHARED','expenseForName'=>'Shared–Common'],
+ 'office-payroll-with-home-area'=>['account'=>'6210','category'=>'OFFICE_STAFF'],
+ 'unconfirmed-home-payroll'=>['account'=>'6210','category'=>'HOME_STAFF','accountingTreatment'=>'TO_CONFIRM'],
  'household-detail'=>['expenseFor'=>'SHARED','subaccountId'=>'TTI-HOME-DETAIL-GAS_CYLINDER'],
  'agreeing'=>['expenseFor'=>'FAM-ABU','subaccountId'=>'TTI-ARP-DETAIL'],
  'conflict'=>['expenseFor'=>'SHARED','subaccountId'=>'TTI-HOME-FAM-TALHA'],
@@ -73,9 +78,13 @@ foreach($cases as $id=>$line){
 }
 $unchanged=serialize($reviewBook);
 $reviews=array_column(sac_ledger_reviews($reviewBook,'TTI'),null,'postId');
-if(array_keys($reviews)!==['conflict','missing','no-household-owner-on-detail','unknown','outside-company'])
+if(array_keys($reviews)!==['office-payroll-with-home-area','unconfirmed-home-payroll','conflict','missing','no-household-owner-on-detail','unknown','outside-company'])
  throw new RuntimeException('Unexpected household review flags: '.implode(', ',array_keys($reviews)));
 if(!str_contains($reviews['conflict']['detail'],'Combined Home Expense')||!str_contains($reviews['conflict']['detail'],'Talha Home Expense'))
  throw new RuntimeException('Both saved assignments should be shown for a conflict.');
+$activity=array_column(sac_expense_activity($reviewBook,'TTI','2026-11-01','2026-11-30'),null,'voucher');
+foreach(['historical-household-payroll','household-allowance','new-household-payroll'] as $id)
+ if(($activity[$id]['homeLedgerId']??'')!=='TTI-HOME-SHARED'||($activity[$id]['amount']??null)!==100.0)
+  throw new RuntimeException('Household salary should appear once as Combined Home: '.$id);
 if(serialize($reviewBook)!==$unchanged)throw new RuntimeException('Ledger review changed saved postings.');
 echo "PASS household review honors explicit allocation and same-company subledgers, flags conflicts, and leaves postings intact\n";

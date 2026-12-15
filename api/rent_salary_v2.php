@@ -31,7 +31,20 @@ function rsv2_prev_day(string $d):string{return (new DateTimeImmutable($d))->mod
 function rsv2_next(array $items,string $p):string{$n=count($items)+1;do{$id=$p.'-'.gmdate('Y').'-'.str_pad((string)$n,6,'0',STR_PAD_LEFT);$n++;}while(isset($items[$id]));return $id;}
 function rsv2_norm(string $v):string{return strtoupper(trim(preg_replace('/\s+/',' ',trim($v))??$v));}
 function rsv2_names():array{$raw=is_file(RSV2_MASTER)?file_get_contents(RSV2_MASTER):false;$m=$raw?json_decode($raw,true):null;if(!is_array($m))throw new RuntimeException('Accounting master unavailable.');$o=[];foreach((array)($m['chart']??[]) as $a)if(is_array($a)&&isset($a['code']))$o[(string)$a['code']]=(string)($a['name']??$a['code']);return $o;}
-function rsv2_line(string $a,float $dr,float $cr,array $names,array $extra=[]):array{if(in_array($a,['6210','6220'],true)&&isset($extra['category'])){$extra['salaryExpenseGroup']=match($extra['category']){'MILL_STAFF'=>'Mill salaries','OFFICE_STAFF'=>'Office salaries','HOME_STAFF'=>'Household staff salaries','DIRECTOR_REMUNERATION'=>'Directors remuneration',default=>'Salary'};$extra['expenseArea']=match($extra['category']){'MILL_STAFF'=>'MILL','HOME_STAFF'=>'HOME',default=>'OFFICE'};}if(!isset($names[$a]))rsv2_out(['ok'=>false,'error'=>'Approved account '.$a.' is unavailable.'],422);return array_merge(['account'=>$a,'accountName'=>$names[$a],'debit'=>round($dr,2),'credit'=>round($cr,2)],$extra);}
+function rsv2_line(string $a,float $dr,float $cr,array $names,array $extra=[]):array {
+    if(in_array($a,['6210','6220'],true)&&isset($extra['category'])){
+        $category=$extra['category'];
+        $extra['salaryExpenseGroup']=match($category){'MILL_STAFF'=>'Mill salaries','OFFICE_STAFF'=>'Office salaries','HOME_STAFF'=>'Household staff salaries','DIRECTOR_REMUNERATION'=>'Directors remuneration',default=>'Salary'};
+        $extra['expenseArea']=match($category){'MILL_STAFF'=>'MILL','HOME_STAFF'=>'HOME',default=>'OFFICE'};
+        if($category==='HOME_STAFF'&&($extra['accountingTreatment']??'STAFF_COST')==='STAFF_COST'&&
+           trim((string)($extra['expenseFor']??''))===''&&trim((string)($extra['subaccountId']??''))===''){
+            $extra['expenseFor']='SHARED';
+            $extra['expenseForName']='Shared–Common';
+        }
+    }
+    if(!isset($names[$a]))rsv2_out(['ok'=>false,'error'=>'Approved account '.$a.' is unavailable.'],422);
+    return array_merge(['account'=>$a,'accountName'=>$names[$a],'debit'=>round($dr,2),'credit'=>round($cr,2)],$extra);
+}
 function rsv2_active(array $m,string $month):bool{if(($m['status']??'Active')!=='Active')return false;$from=(string)($m['effectiveFrom']??'');$to=(string)($m['effectiveTo']??'');$ms=rsv2_mstart($month);$me=rsv2_mend($month);return ($from===''||$from<=$me)&&($to===''||$to>=$ms);}
 function rsv2_cat(string $v):string{$v=strtoupper(trim($v));$ok=['MILL_STAFF','OFFICE_STAFF','HOME_STAFF','DIRECTOR_REMUNERATION','HOME_MONTHLY_GIVE'];if(!in_array($v,$ok,true))rsv2_out(['ok'=>false,'error'=>'Select a valid salary category.'],422);return $v;}
 function rsv2_cat_name(string $v):string{return match($v){'MILL_STAFF'=>'Mill Staff','OFFICE_STAFF'=>'Office Staff','HOME_STAFF'=>'Home Staff','DIRECTOR_REMUNERATION'=>'Director Remuneration','HOME_MONTHLY_GIVE'=>'Home Monthly Give',default=>$v};}
