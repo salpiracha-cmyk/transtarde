@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/auth_store.php';
+require_once __DIR__ . '/fi_credit_advice_link.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
@@ -42,11 +43,25 @@ try {
             $remaining=round(export_tg_pending_amount($tx['amountNative']??0)-(float)($completedTg[(string)($tx['id']??'')]??0),2);if($remaining<=.005)continue;
             $rows[] = ['id' => (string)($tx['id'] ?? ''), 'date' => (string)($tx['date'] ?? ''), 'currency' => (string)($tx['currency'] ?? ''), 'amount' => $remaining, 'invoiceRef' => (string)($tx['invoiceRef'] ?? ''), 'contractRef'=>'', 'bankReference' => (string)($tx['bankReference'] ?? ''), 'pakistanExporter' => $exporter, 'source'=>'TG outgoing payment'];
         }
+        $exports = tt_fi_advice_root();
+        $invoiceLinks = tt_receipt_invoice_links($store, $exports, tt_fi_advice_matches($exports, $store));
         foreach ((array)($store['exportReceipts'] ?? []) as $receipt) {
             if (!is_array($receipt) || ($receipt['status']??'')==='Reversed for Amendment' || !in_array((string)($receipt['entity'] ?? ''), ['TTI','BRM'], true)) continue;
+            $receiptId = (string)($receipt['id'] ?? '');
+            $used = 0.0;
+            foreach ($invoiceLinks[$receiptId] ?? [] as $link) {
+                if (in_array($link['source'], ['CUSTOMS', 'TG PACK CUSTOMS'], true)) $used += $link['amount'];
+            }
             foreach ((array)($receipt['allocations'] ?? []) as $i => $allocation) {
                 if (!is_array($allocation) || ($allocation['targetType'] ?? '') !== 'UNAPPLIED_TG') continue;
-                $rows[] = ['id'=>(string)($receipt['id']??'').'-'.($i+1),'date'=>(string)($receipt['date']??''),'currency'=>(string)($receipt['transactionCurrency']??''),'amount'=>export_tg_pending_amount($allocation['foreignAmount']??0),'invoiceRef'=>(string)($allocation['invoiceRef']??''),'contractRef'=>(string)($allocation['contractRef']??''),'bankReference'=>(string)($receipt['bankAdviceRef']??''),'pakistanExporter'=>(string)$receipt['entity'],'source'=>'Pakistan bank receipt'];
+                $amount = export_tg_pending_amount($allocation['foreignAmount'] ?? 0);
+                if (empty($allocation['invoiceRef'])) {
+                    $applied = min($amount, $used);
+                    $amount = round($amount - $applied, 2);
+                    $used = round($used - $applied, 2);
+                }
+                if ($amount <= 0) continue;
+                $rows[] = ['id'=>$receiptId.'-'.($i+1),'date'=>(string)($receipt['date']??''),'currency'=>(string)($receipt['transactionCurrency']??''),'amount'=>$amount,'invoiceRef'=>(string)($allocation['invoiceRef']??''),'contractRef'=>(string)($allocation['contractRef']??''),'bankReference'=>(string)($receipt['bankAdviceRef']??''),'pakistanExporter'=>(string)$receipt['entity'],'source'=>'Pakistan bank receipt'];
             }
         }
     }
