@@ -46,3 +46,36 @@ $s['journals']['META']=['id'=>'META','entity'=>'TTI','date'=>'2026-11-01','statu
 $rows=array_column(sac_expense_activity($s,'TTI','2026-11-01','2026-11-30'),null,'voucher');
 if($rows['META']['expenseFor']!=='FAM-TALHA')throw new RuntimeException('Saved journal allocation ignored');
 echo "PASS saved family allocation wins over recipient identity; no splitting, legacy fallback, immutable journals\n";
+
+$reviewBook=['accountSubaccounts'=>[
+ 'TTI-ARP-DETAIL'=>['id'=>'TTI-ARP-DETAIL','entity'=>'TTI','name'=>'ARP staff expense','parentCode'=>'6910','parentId'=>'TTI-EXPENSE-TYPE-ARP','active'=>true],
+], 'journals'=>[]];
+$cases=[
+ 'shared'=>['expenseFor'=>'SHARED'],
+ 'linked-shared'=>['subaccountId'=>'TTI-HOME-SHARED'],
+ 'linked-srp'=>['subaccountId'=>'TTI-HOME-FAM-SALMAN'],
+ 'linked-talha'=>['subaccountId'=>'TTI-HOME-FAM-TALHA'],
+ 'linked-tayyab'=>['subaccountId'=>'TTI-HOME-FAM-TAYYAB'],
+ 'linked-arp'=>['subaccountId'=>'TTI-ARP-DETAIL'],
+ 'household-detail'=>['expenseFor'=>'SHARED','subaccountId'=>'TTI-HOME-DETAIL-GAS_CYLINDER'],
+ 'agreeing'=>['expenseFor'=>'FAM-ABU','subaccountId'=>'TTI-ARP-DETAIL'],
+ 'conflict'=>['expenseFor'=>'SHARED','subaccountId'=>'TTI-HOME-FAM-TALHA'],
+ 'missing'=>['counterparty'=>'Talha'],
+ 'no-household-owner-on-detail'=>['subaccountId'=>'TTI-HOME-DETAIL-GAS_CYLINDER'],
+ 'unknown'=>['expenseFor'=>'NOT-A-SAVED-ASSIGNMENT'],
+ 'outside-company'=>['subaccountId'=>'BRM-HOME-FAM-TALHA'],
+];
+foreach($cases as $id=>$line){
+ $reviewBook['journals'][$id]=['id'=>$id,'entity'=>'TTI','date'=>'2026-11-01','status'=>'Posted','lines'=>[
+  $line+['account'=>'6910','debit'=>100,'credit'=>0,'expenseArea'=>'HOME'],
+  ['account'=>'1120','debit'=>0,'credit'=>100],
+ ]];
+}
+$unchanged=serialize($reviewBook);
+$reviews=array_column(sac_ledger_reviews($reviewBook,'TTI'),null,'postId');
+if(array_keys($reviews)!==['conflict','missing','no-household-owner-on-detail','unknown','outside-company'])
+ throw new RuntimeException('Unexpected household review flags: '.implode(', ',array_keys($reviews)));
+if(!str_contains($reviews['conflict']['detail'],'Combined Home Expense')||!str_contains($reviews['conflict']['detail'],'Talha Home Expense'))
+ throw new RuntimeException('Both saved assignments should be shown for a conflict.');
+if(serialize($reviewBook)!==$unchanged)throw new RuntimeException('Ledger review changed saved postings.');
+echo "PASS household review honors explicit allocation and same-company subledgers, flags conflicts, and leaves postings intact\n";
