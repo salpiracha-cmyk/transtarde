@@ -38,3 +38,23 @@ $changed=$base;$changed['fi'][0]['status']='Cancelled';check(tt_receipt_invoice_
 check(tt_receipt_invoice_source_changed('',json_encode($base)),'Initial source still links');
 check(tt_receipt_invoice_source_changed('invalid','invalid'),'Invalid snapshots cannot bypass linking');
 echo "PASS reopening skips only irrelevant Accounts metadata work\n";
+
+$confirmedRoot = $base;
+$confirmedLot = &$confirmedRoot['shipments'][0];
+$confirmedLot['customs']['fiAllocations'] = [['fiId'=>'F1','allocationId'=>'A1','amount'=>100000]];
+$confirmedLot['tgdocs'] = ['saved'=>true,'customsInvoiceNo'=>'TG1','exporter'=>'TTI','currency'=>'USD'];
+$confirmedRoot['fi'][0]['allocations'] = [['id'=>'A1','lotId'=>'L1','contractRef'=>'C1','amount'=>100000]];
+$confirmedBooks = $store;
+$confirmedBooks['exportReceipts']['ER1'] = array_replace($receipt, [
+    'date'=>'2026-07-03','foreignAmount'=>100000,
+    'allocations'=>[['targetType'=>'UNAPPLIED_TG','foreignAmount'=>100000]]
+]);
+$reference = ['entity'=>'TTI','bankAdviceRef'=>'ADVICE1','receiptId'=>'ER1','fiNumber'=>'FI-100'];
+$display = tt_confirmed_receipt_invoice_display($confirmedBooks, $confirmedRoot, [$reference], 'TTI');
+check($display['ER1'][0]['invoiceRef']==='TG1' && $display['ER1'][0]['amount']===100000.0,'Confirmed historical pairing uses the saved invoice');
+check(tt_fi_advice_matches($confirmedRoot,$confirmedBooks)['F1']['status']==='Unmatched','Display pairing does not change normal matching');
+check(!isset($confirmedBooks['exportReceipts']['ER1']['invoiceUtilisations']),'Display pairing does not mutate Accounts');
+check(tt_confirmed_receipt_invoice_display($confirmedBooks,$confirmedRoot,[array_replace($reference,['bankAdviceRef'=>'WRONG'])],'TTI')===[],'A different receipt cannot inherit a display reference');
+check(tt_confirmed_receipt_invoice_display($confirmedBooks,$confirmedRoot,[$reference],'BRM')===[],'Display pairing is company scoped');
+$confirmedLot['customs']['saved'] = false;
+check(tt_confirmed_receipt_invoice_display($confirmedBooks,$confirmedRoot,[$reference],'TTI')===[],'Unconfirmed Customs changes cannot show a receipt as utilised');
