@@ -636,9 +636,27 @@ function sac_expense_history_only(array $s,string $entity):array {
  }
  return array_diff_key($expenses,$balances);
 }
+/** Household ownership can be saved on the posting line or its linked subledger. */
+function sac_household_assignment_issue(array $line,array $accounts):string {
+ $labels=['SHARED'=>'Combined Home Expense','FAM-SALMAN'=>'SRP Home Expense','FAM-TALHA'=>'Talha Home Expense','FAM-TAYYAB'=>'Tayyab Home Expense','FAM-ABU'=>'ARP Expense'];
+ $saved=trim((string)($line['expenseFor']??''));
+ if($saved!==''&&!isset($labels[$saved]))return 'The saved household assignment is unrecognized.';
+ $linked='';$seen=[];
+ $id=trim((string)($line['subaccountId']??''));
+ while($id!==''&&isset($accounts[$id])&&!isset($seen[$id])){
+  $account=$accounts[$id];$seen[$id]=true;
+  $owner=($account['builtinCategory']??'')==='ARP'?'FAM-ABU':(string)($account['homePerson']??'');
+  if(isset($labels[$owner])){$linked=$owner;break;}
+  $id=(string)($account['parentId']??'');
+ }
+ if($saved!==''&&$linked!==''&&$saved!==$linked)
+  return 'Saved assignment: '.$labels[$saved].'. Linked ledger: '.$labels[$linked].'.';
+ return $saved===''&&$linked===''?'No household assignment or linked household ledger was found.':'';
+}
+
 function sac_ledger_reviews(array $s,string $entity):array {
- $reviews=[];$names=[];$chart=sac_chart();$balances=[];$recipients=[];
- foreach(sac_accounts($s,$entity) as $a){$key=sac_normal((string)$a['name']);if($key!=='')$names[$key][]=$a;}
+ $reviews=[];$names=[];$chart=sac_chart();$subaccounts=sac_accounts($s,$entity);
+ foreach($subaccounts as $a){$key=sac_normal((string)$a['name']);if($key!=='')$names[$key][]=$a;}
  foreach($names as $accounts)if(count($accounts)>1)$reviews[]=['type'=>'Similar ledger names','reference'=>implode(', ',array_column($accounts,'id')),'detail'=>implode(' / ',array_column($accounts,'name')).' — review purpose and parent heads before merging.'];
  $hidden=alv_hidden($s);
  foreach((array)($s['journals']??[]) as $j){
@@ -646,14 +664,19 @@ function sac_ledger_reviews(array $s,string $entity):array {
   foreach((array)($j['lines']??[]) as $l){
    if(!is_array($l))continue;
    $code=(string)($l['account']??'');$expense=($chart[$code]['class']??'')==='Expense';$purpose=(string)($l['expensePurpose']??$j['narration']??'');
-   $recipient=(string)($l['counterparty']??$l['party']??$l['person']??$j['meta']['payee']??'');$key=sac_normal($recipient);
-   if($key!==''&&in_array($code,['1210','1220','1230','1240','1250','2110','2120','2130','2140','2150','2160','2190','2230','2500','2510'],true))$balances[$key]=true;
-   if($key!==''&&$expense)$recipients[$key]=$recipient;
-   $type='';
-   if($expense&&($l['personalTreatment']??'COMPANY')==='COMPANY'&&(($l['expenseArea']??$l['location']??'')==='HOME'||$code==='6910')&&($l['expenseFor']??'SHARED')==='SHARED')$type='Household assignment needs review';
+   $recipient=(string)($l['counterparty']??$l['party']??$l['person']??$j['meta']['payee']??'');
+   $type='';$issue='';
+   if($expense&&($l['personalTreatment']??'COMPANY')==='COMPANY'&&(($l['expenseArea']??$l['location']??'')==='HOME'||$code==='6910')){
+    $issue=sac_household_assignment_issue($l,$subaccounts);
+    if($issue!=='')$type='Household assignment needs review';
+   }
    if($expense&&$code!=='7210'&&function_exists('zp_zakat_text')&&zp_zakat_text($purpose))$type='Zakat purpose outside Zakat ledger';
    if((float)($l['debit']??0)===0.0&&(float)($l['credit']??0)===0.0)$type='Zero-value posting line';
-   if($type!=='')$reviews[]=['type'=>$type,'reference'=>tt_accounts_public_post($s,$j),'detail'=>$purpose.($recipient!==''?' · Paid to '.$recipient:''),'postId'=>(string)$j['id']];
+   if($type!==''){
+    $detail=$purpose.($recipient!==''?' · Paid to '.$recipient:'');
+    if($type==='Household assignment needs review')$detail=$issue.($detail!==''?' · '.$detail:'');
+    $reviews[]=['type'=>$type,'reference'=>tt_accounts_public_post($s,$j),'detail'=>$detail,'postId'=>(string)$j['id']];
+   }
   }
  }
  // Recipient-only histories are automatically omitted from ledger choices; no owner review is required.
