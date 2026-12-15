@@ -8,7 +8,15 @@ try{
     if(!tt_user_can_open_module($user,'Exports')){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'Exports access required.']);exit;}
     if($_SERVER['REQUEST_METHOD']!=='GET'){http_response_code(405);echo json_encode(['ok'=>false,'error'=>'Method not allowed.']);exit;}
     $root=tt_fi_advice_root();$store=tt_fi_advice_read_json(TT_DATA_DIR.'/accounts.json');
-    $links=tt_fi_advice_matches($root,$store);$allowed=[];
+    $automaticLinks=tt_fi_advice_matches($root,$store);$links=$automaticLinks;$allowed=[];
+    if (tt_user_can_module_action($user,'Exports','fi','View')) {
+        $references=tt_confirmed_receipt_invoice_references();
+        if ($references) {
+            foreach (['TTI','BRM'] as $entity) {
+                $links=array_replace($links,tt_confirmed_receipt_fi_matches($store,$root,$references,$entity,$automaticLinks));
+            }
+        }
+    }
     // Exports-only staff (including Jazib) do not need Accounts module permission.
     // Respect an Accounts entity restriction when the user also has Accounts access.
     foreach((array)($root['fi']??[]) as $fi){

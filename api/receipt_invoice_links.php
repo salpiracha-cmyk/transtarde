@@ -46,8 +46,8 @@ function tt_confirmed_receipt_invoice_references():array {
     }
 }
 
-/** Confirmed historical references for read-only receipt views. */
-function tt_confirmed_receipt_invoice_display(array $store,array $root,array $references,string $entity,?array $automaticMatches=null):array {
+/** Validate explicitly confirmed FI and credit advice pairs for display. */
+function tt_confirmed_receipt_fi_matches(array $store,array $root,array $references,string $entity,?array $automaticMatches=null):array {
     $automaticReceipts = [];
     foreach ($automaticMatches ?? [] as $match) {
         if (($match['status'] ?? '') === 'Matched') $automaticReceipts[$match['receiptId']] = true;
@@ -78,16 +78,29 @@ function tt_confirmed_receipt_invoice_display(array $store,array $root,array $re
         if (tt_fi_advice_name((string)($fi['customer'] ?? '')) !== 'TG' ||
             ($fi['currency'] ?? '') !== ($receipt['transactionCurrency'] ?? '') ||
             (int)round((float)($fi['value'] ?? 0) * 100) !== (int)round((float)($receipt['foreignAmount'] ?? 0) * 100)) continue;
-        $matches[(string)$fi['id']][] = $id;
+        $matches[(string)$fi['id']][] = [
+            'status'=>'Matched',
+            'receiptId'=>$id,
+            'bankAdviceRef'=>(string)$receipt['bankAdviceRef'],
+            'receiptDate'=>(string)($receipt['date'] ?? ''),
+            'amountDifference'=>0,
+            'currency'=>(string)$fi['currency']
+        ];
         $receiptIds[$id] = ($receiptIds[$id] ?? 0) + 1;
     }
     $links = [];
-    foreach ($matches as $fiId => $ids) {
-        if (count($ids) === 1 && $receiptIds[$ids[0]] === 1) $links[$fiId] = ['status'=>'Matched', 'receiptId'=>$ids[0]];
+    foreach ($matches as $fiId => $options) {
+        if (count($options) === 1 && $receiptIds[$options[0]['receiptId']] === 1) $links[$fiId] = $options[0];
     }
+    return $links;
+}
+
+/** Confirmed historical references for read-only receipt views. */
+function tt_confirmed_receipt_invoice_display(array $store,array $root,array $references,string $entity,?array $automaticMatches=null):array {
+    $links = tt_confirmed_receipt_fi_matches($store, $root, $references, $entity, $automaticMatches);
     if (!$links) return [];
     return tt_receipt_invoice_links(
-        ['exportReceipts'=>array_intersect_key($store['exportReceipts'], $receiptIds)],
+        ['exportReceipts'=>array_intersect_key($store['exportReceipts'], array_fill_keys(array_column($links, 'receiptId'), true))],
         $root,
         $links
     );
