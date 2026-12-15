@@ -133,11 +133,33 @@
   function deductionOptions(value = '') { return `<option value="">Choose charge</option>${(data?.deductionMaster || []).filter(row => activeCharge(row) && !regularCodes.includes(row.code)).map(row => `<option value="${esc(row.code)}" ${row.code === value ? 'selected' : ''}>${esc(row.name)}</option>`).join('')}`; }
   function deductionRowHtml(row,index) { const fixed=regularCodes.includes(row.code) && index<3, rule=chargeRule(row.code), base=rule?.base === 'PKR_PAYMENT' ? 'On full payment PKR equivalent before correspondent charges' : rule?.base?.startsWith('CHARGE:') ? `On ${chargeRule(rule.base.slice(7))?.name || 'selected charge'}` : 'Actual bank amount';return `<div class="tter-ded ${fixed?'tter-ded-fixed':'tter-ded-extra'}" data-er-ded="${index}"><label>${fixed?`<b>${esc(rule?.name || row.code)}</b><input data-ded-code type="hidden" value="${esc(row.code)}">`:`<span class="tter-ded-head">Additional charge</span><select data-ded-code>${deductionOptions(row.code)}</select>`}<span class="tter-ded-base" data-ded-base>${esc(base)}</span><select data-ded-mode aria-label="Charge treatment"><option value="DEDUCTED" ${row.mode!=='SEPARATE_DEBIT'?'selected':''}>Deducted from advice</option><option value="SEPARATE_DEBIT" ${row.mode==='SEPARATE_DEBIT'?'selected':''}>Separate bank debit</option></select></label><label><span class="tter-ded-head">%</span><input data-ded-percent type="number" min="0" max="100" step="any" value="${esc(row.percent ?? rule?.rate ?? '')}" ${rule?.base && (rule.base==='PKR_PAYMENT'||rule.base.startsWith('CHARGE:'))?'':'disabled'}></label><label><span class="tter-ded-head">PKR amount (editable)</span><input data-ded-amount inputmode="decimal" value="${esc(row.amount || '')}" ${row.manual?'data-manual="1"':''}></label><div class="tter-ded-action">${fixed?'':`<button type="button" data-ded-remove aria-label="Remove charge">×</button>`}</div></div>`; }
   function deductionsHtml() { return deductions.map(deductionRowHtml).join(''); }
-  function customsUtilisationHtml(receipt) {
-    const used = (receipt.invoiceUtilisations || []).filter(link => ['CUSTOMS', 'TG PACK CUSTOMS'].includes(link.source));
-    return used.map(link => `<br><small>Customs FI utilised against ${esc(link.invoiceRef)} · ${esc(link.currency)} ${fmt(link.amount)}</small>`).join('');
+  function receiptInvoiceDetailsHtml(receipt) {
+    if (receipt.replacementReceiptId || /^reversed/i.test(receipt.status || '')) return '';
+    const links = [...(receipt.invoiceUtilisations || []), ...(receipt.confirmedInvoiceDisplayLinks || [])]
+      .filter(link => link.invoiceRef && Number(link.amount) > 0);
+    if (!links.length) return '<div><small>Unallocated</small></div>';
+    return links.map(link => {
+      const label = ['CUSTOMS', 'TG PACK CUSTOMS'].includes(link.source) ? 'Customs FI utilised' : 'Receipt allocation';
+      return `<div><small>${label} against <b>${esc(link.invoiceRef)}</b> · ${esc(link.currency)} ${fmt(link.amount)}</small></div>`;
+    }).join('');
   }
-  function historyHtml() { const rows = (data?.receipts || []).filter(row => row.recordType !== 'FOREIGN_BANK_SHORTFALL_ADJUSTMENT').slice(0,12); return rows.length ? `<details class="tter-step"><summary style="font-weight:800;cursor:pointer">Recent Posted Receipts</summary><div class="tter-history"><table><thead><tr><th>Date</th><th>Advice</th><th>From</th><th>Foreign</th><th>Bank Credit</th><th>Status</th></tr></thead><tbody>${rows.map(row => `<tr><td>${esc(row.date)}</td><td>${esc(row.bankAdviceRef)}${row.partialReceipt?'<br><small>Part '+esc(row.paymentPartRef)+'</small>':''}${row.fiTag?'<br><small>'+esc('FI '+row.fiTag.fiNumber+' · '+row.fiTag.fiDate.split('-').reverse().join('-'))+(Math.abs(Number(row.fiTag.amountDifference))>.001?' · '+esc(row.fiTag.currency)+' '+fmt(row.fiTag.amountDifference)+' DIFFERENCE':'')+'</small>':''}</td><td>${esc(row.remitter || '')}</td><td>${esc(row.transactionCurrency)} ${fmt(row.foreignAmount)}</td><td>${row.nativeBankCredit ? esc(row.transactionCurrency)+' '+fmt(row.nativeBankCredit) : 'PKR '+fmt(row.pkrBankCredit)}</td><td>${esc(row.status||'Posted')}${row.replacementReceiptId?' → '+esc(row.replacementReceiptId):''}${customsUtilisationHtml(row)}</td></tr>`).join('')}</tbody></table></div></details>` : ''; }
+  function historyHtml() {
+    const rows = (data?.receipts || []).filter(row => row.recordType !== 'FOREIGN_BANK_SHORTFALL_ADJUSTMENT').slice(0,12);
+    if (!rows.length) return '';
+    return `<details class="tter-step"><summary style="font-weight:800;cursor:pointer">Recent Posted Receipts</summary>
+      <div class="tter-history"><table>
+        <thead><tr><th>Date</th><th>Advice</th><th>From</th><th>Foreign</th><th>Bank Credit</th><th>Status</th></tr></thead>
+        <tbody>${rows.map(row => `<tr>
+          <td>${esc(row.date)}</td>
+          <td>${esc(row.bankAdviceRef)}${row.partialReceipt ? '<br><small>Part '+esc(row.paymentPartRef)+'</small>' : ''}${row.fiTag ? '<br><small>'+esc('FI '+row.fiTag.fiNumber+' · '+row.fiTag.fiDate.split('-').reverse().join('-'))+(Math.abs(Number(row.fiTag.amountDifference))>.001 ? ' · '+esc(row.fiTag.currency)+' '+fmt(row.fiTag.amountDifference)+' DIFFERENCE' : '')+'</small>' : ''}</td>
+          <td>${esc(row.remitter || '')}</td>
+          <td>${esc(row.transactionCurrency)} ${fmt(row.foreignAmount)}</td>
+          <td>${row.nativeBankCredit ? esc(row.transactionCurrency)+' '+fmt(row.nativeBankCredit) : 'PKR '+fmt(row.pkrBankCredit)}</td>
+          <td>${esc(row.status || 'Posted')}${row.replacementReceiptId ? ' → '+esc(row.replacementReceiptId) : ''}${receiptInvoiceDetailsHtml(row)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+    </details>`;
+  }
   let forwardBookingId='';
   function fullFormHtml() {
     if (!chosen.size) return '';

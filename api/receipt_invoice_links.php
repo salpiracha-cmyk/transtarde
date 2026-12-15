@@ -36,6 +36,45 @@ function tt_receipt_invoice_project(array $s,array $root,array $fiLinks):array {
  }
  return $s;
 }
+
+/** Confirmed historical references for the receipt history display only. */
+function tt_confirmed_receipt_invoice_display(array $store,array $root,array $references,string $entity):array {
+    $fiRows = [];
+    foreach (($root['fi'] ?? []) as $fi) {
+        if (($fi['exporter'] ?? '') !== $entity || empty($fi['id']) || empty($fi['number']) ||
+            !empty($fi['cancelled']) || in_array(strtoupper((string)($fi['status'] ?? '')), ['CANCELLED', 'DELETED'], true)) continue;
+        $fiRows[(string)$fi['number']][] = $fi;
+    }
+    $matches = [];
+    $receiptIds = [];
+    foreach ($references as $reference) {
+        if (($reference['entity'] ?? '') !== $entity) continue;
+        $id = (string)($reference['receiptId'] ?? '');
+        $receipt = $store['exportReceipts'][$id] ?? [];
+        $options = $fiRows[(string)($reference['fiNumber'] ?? '')] ?? [];
+        if (count($options) !== 1 || ($receipt['entity'] ?? '') !== $entity ||
+            ($receipt['status'] ?? '') !== 'Accounts Approved / Posted' || !empty($receipt['replacementReceiptId']) ||
+            !empty($receipt['fiTag']) || !empty($receipt['invoiceUtilisations']) ||
+            tt_fi_advice_name((string)($receipt['remitter'] ?? '')) !== 'TG' ||
+            empty($reference['bankAdviceRef']) || $reference['bankAdviceRef'] !== ($receipt['bankAdviceRef'] ?? '')) continue;
+        $fi = $options[0];
+        if (tt_fi_advice_name((string)($fi['customer'] ?? '')) !== 'TG' ||
+            ($fi['currency'] ?? '') !== ($receipt['transactionCurrency'] ?? '') ||
+            (int)round((float)($fi['value'] ?? 0) * 100) !== (int)round((float)($receipt['foreignAmount'] ?? 0) * 100)) continue;
+        $matches[(string)$fi['id']][] = $id;
+        $receiptIds[$id] = ($receiptIds[$id] ?? 0) + 1;
+    }
+    $links = [];
+    foreach ($matches as $fiId => $ids) {
+        if (count($ids) === 1 && $receiptIds[$ids[0]] === 1) $links[$fiId] = ['status'=>'Matched', 'receiptId'=>$ids[0]];
+    }
+    if (!$links) return [];
+    return tt_receipt_invoice_links(
+        ['exportReceipts'=>array_intersect_key($store['exportReceipts'], $receiptIds)],
+        $root,
+        $links
+    );
+}
 /** Status-only shipment actions cannot change FI/invoice utilisation metadata.
  * Compare all other facts conservatively so new document fields still trigger linking.
  */
