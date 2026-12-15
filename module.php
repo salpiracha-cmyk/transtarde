@@ -36,7 +36,7 @@ if ($id === 'milling') {
         static fn(): string => '<script id="milling-gate-pass">' . str_replace('</script', '<\\/script', $gatePass) . '</script>',
         $html
     );
-    foreach (['safe-network','live-status','shared-recovery','maize-labour', 'lifting-review', 'directors-exporter-links', 'other-exporter-bags'] as $task) {
+    foreach (['safe-network','live-status','shared-recovery','maize-labour', 'lifting-review', 'directors-exporter-links', 'other-exporter-bags', 'sales-loading-report'] as $task) {
         $taskFile = __DIR__.'/milling/'.$task.'.js';
         if (!is_file($taskFile) || ($taskScript = file_get_contents($taskFile)) === false) { http_response_code(503); exit('Milling task assets are unavailable.'); }
         if($task==='safe-network'){$millingNetworkScript=$taskScript;continue;}

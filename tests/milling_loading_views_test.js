@@ -92,3 +92,48 @@ const bags=src.slice(src.indexOf('let bagOrderLoad,'),src.indexOf('function rend
  w.close();
  console.log('PASS committed bag orders load over bridge projections while unrelated drafts and real receipt changes are retained');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+(async()=>{
+ const dom=new JSDOM('<section id="reports"><div class="report-icons"></div><div id="reportArea"><div class="reportbox" id="original">Existing report</div></div></section>',{runScripts:'outside-only'});
+ const w=dom.window,d=w.document;
+ const record=(fields,loads)=>({entity:'TTI',...fields,loads});
+ const saved={
+  local:[
+   record({soda:'LS-B2',product:'B2',displayName:'B2 — GHAZAL',byProductSale:false},[{truck:'AB-1',date:'2026-12-15',kg:200}]),
+   record({soda:'LS-READY',product:'Ready Rice',brand:'MEGA'},[{truck:'AB-2',date:'2026-12-14',kg:300}]),
+   record({soda:'LS-P',product:'Powder',byProductSale:true},[{truck:'AB-3',date:'2026-12-13',kg:100}]),
+   record({soda:'LS-OTHER',entity:'BRM',product:'B2',brand:'OTHER'},[{truck:'AB-4',date:'2026-12-15',kg:90}])
+  ],
+  exporter:[{entity:'TTI',ref:'FE-1',brand:'MEGA',containers:[{date:'2026-12-15',t:'AB-5',g:500}]}]
+ };
+ const requests=[];
+ Object.assign(w,{
+  STORE_LOCALSALES:'local',STORE_EXPORTERSALE:'exporter',get:key=>saved[key],
+  today:()=> '2026-12-15',stockScopeMatches:r=>r.entity==='TTI',stockCargoKg:row=>row.kg??row.g,
+  showReport:()=>{},
+  TT_SHARED_SYNC:{refresh:async args=>requests.push(Array.from(args.keys))}
+ });
+ w.eval(fs.readFileSync('milling/sales-loading-report.js','utf8'));
+ await new Promise(resolve=>setImmediate(resolve));
+ d.querySelector('.report-icons button').click();
+ await new Promise(resolve=>setImmediate(resolve));
+ const table=d.querySelector('#reportArea table');
+ assert.match(table.textContent,/LS-B2.*GHAZAL/);
+ assert.match(table.textContent,/LS-READY.*MEGA/);
+ assert.match(table.textContent,/LS-P/);
+ assert.match(table.textContent,/FE-1/);
+ assert.doesNotMatch(table.textContent,/LS-OTHER/);
+ const select=(id,value)=>{const field=d.getElementById(id);field.value=value;field.dispatchEvent(new w.Event('change'));};
+ select('salesLoadingType','local');
+ select('salesLoadingBrand','brand:GHAZAL');
+ assert.match(table.textContent,/LS-B2/);
+ assert.doesNotMatch(table.textContent,/LS-READY|LS-P|FE-1/);
+ select('salesLoadingBrand','brand:MEGA');
+ assert.match(table.textContent,/LS-READY/);
+ assert.doesNotMatch(table.textContent,/LS-B2|FE-1/);
+ assert.deepEqual(requests,[['local','exporter']],'Report filters reuse its scoped read');
+ w.showReport('original');
+ assert(table.closest('.reportbox').classList.contains('hidden'));
+ w.close();
+ console.log('PASS Mill sales loading categories, scoped read and brand filters');
+})().catch(e=>{console.error(e);process.exitCode=1;});
