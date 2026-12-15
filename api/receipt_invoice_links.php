@@ -37,8 +37,21 @@ function tt_receipt_invoice_project(array $s,array $root,array $fiLinks):array {
  return $s;
 }
 
-/** Confirmed historical references for the receipt history display only. */
-function tt_confirmed_receipt_invoice_display(array $store,array $root,array $references,string $entity):array {
+function tt_confirmed_receipt_invoice_references():array {
+    try {
+        return tt_fi_advice_read_json(TT_DATA_DIR.'/receipt-history-invoice-references.json');
+    } catch (Throwable $error) {
+        error_log('Confirmed receipt display references could not be loaded.');
+        return [];
+    }
+}
+
+/** Confirmed historical references for read-only receipt views. */
+function tt_confirmed_receipt_invoice_display(array $store,array $root,array $references,string $entity,?array $automaticMatches=null):array {
+    $automaticReceipts = [];
+    foreach ($automaticMatches ?? [] as $match) {
+        if (($match['status'] ?? '') === 'Matched') $automaticReceipts[$match['receiptId']] = true;
+    }
     $fiRows = [];
     foreach (($root['fi'] ?? []) as $fi) {
         if (($fi['exporter'] ?? '') !== $entity || empty($fi['id']) || empty($fi['number']) ||
@@ -54,10 +67,14 @@ function tt_confirmed_receipt_invoice_display(array $store,array $root,array $re
         $options = $fiRows[(string)($reference['fiNumber'] ?? '')] ?? [];
         if (count($options) !== 1 || ($receipt['entity'] ?? '') !== $entity ||
             ($receipt['status'] ?? '') !== 'Accounts Approved / Posted' || !empty($receipt['replacementReceiptId']) ||
-            !empty($receipt['fiTag']) || !empty($receipt['invoiceUtilisations']) ||
             tt_fi_advice_name((string)($receipt['remitter'] ?? '')) !== 'TG' ||
             empty($reference['bankAdviceRef']) || $reference['bankAdviceRef'] !== ($receipt['bankAdviceRef'] ?? '')) continue;
         $fi = $options[0];
+        if ($automaticMatches === null) {
+            if (!empty($receipt['fiTag']) || !empty($receipt['invoiceUtilisations'])) continue;
+        } elseif (isset($automaticReceipts[$id]) || ($automaticMatches[$fi['id']]['status'] ?? '') === 'Matched') {
+            continue;
+        }
         if (tt_fi_advice_name((string)($fi['customer'] ?? '')) !== 'TG' ||
             ($fi['currency'] ?? '') !== ($receipt['transactionCurrency'] ?? '') ||
             (int)round((float)($fi['value'] ?? 0) * 100) !== (int)round((float)($receipt['foreignAmount'] ?? 0) * 100)) continue;

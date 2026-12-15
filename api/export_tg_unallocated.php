@@ -44,7 +44,14 @@ try {
             $rows[] = ['id' => (string)($tx['id'] ?? ''), 'date' => (string)($tx['date'] ?? ''), 'currency' => (string)($tx['currency'] ?? ''), 'amount' => $remaining, 'invoiceRef' => (string)($tx['invoiceRef'] ?? ''), 'contractRef'=>'', 'bankReference' => (string)($tx['bankReference'] ?? ''), 'pakistanExporter' => $exporter, 'source'=>'TG outgoing payment'];
         }
         $exports = tt_fi_advice_root();
-        $invoiceLinks = tt_receipt_invoice_links($store, $exports, tt_fi_advice_matches($exports, $store));
+        $automaticMatches = tt_fi_advice_matches($exports, $store);
+        $invoiceLinks = tt_receipt_invoice_links($store, $exports, $automaticMatches);
+        $references = tt_confirmed_receipt_invoice_references();
+        if ($references) {
+            foreach (['TTI', 'BRM'] as $entity) {
+                $invoiceLinks += tt_confirmed_receipt_invoice_display($store, $exports, $references, $entity, $automaticMatches);
+            }
+        }
         foreach ((array)($store['exportReceipts'] ?? []) as $receipt) {
             if (!is_array($receipt) || ($receipt['status']??'')==='Reversed for Amendment' || !in_array((string)($receipt['entity'] ?? ''), ['TTI','BRM'], true)) continue;
             $receiptId = (string)($receipt['id'] ?? '');
