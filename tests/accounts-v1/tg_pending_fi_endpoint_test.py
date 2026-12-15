@@ -6,7 +6,7 @@ with tempfile.TemporaryDirectory(prefix='tg-pending-fi-') as directory:
  root=Path(directory);(root/'api').mkdir();(root/'data').mkdir()
  for name in ['export_tg_unallocated.php','fi_credit_advice_link.php','receipt_invoice_links.php']:
   shutil.copy(ROOT/'api'/name,root/'api'/name)
- (root/'auth_store.php').write_text("<?php define('TT_DATA_DIR',__DIR__.'/data');function tt_release_read_session(){}function tt_require_login(){return json_decode(file_get_contents(__DIR__.'/user.json'),true);}"+auth[a:b])
+ (root/'auth_store.php').write_text("<?php define('TT_DATA_DIR',__DIR__.'/data');define('TT_DB_HOST','');function tt_release_read_session(){}function tt_require_login(){return json_decode(file_get_contents(__DIR__.'/user.json'),true);}"+auth[a:b])
  (root/'request.php').write_text("<?php $_SERVER['REQUEST_METHOD']=$argv[1];register_shutdown_function(function(){file_put_contents(__DIR__.'/status.json',json_encode(http_response_code()?:200));});require __DIR__.'/api/export_tg_unallocated.php';")
  tx={'id':'TG1','kind':'Payment','paymentType':'LIABILITY','referenceType':'UNALLOCATED','pakistanCandidateId':'PK1','amountNative':100,'currency':'USD','date':'2026-09-01','status':'Accounts Approved / Posted','bankReference':'BANK1','invoiceRef':'INV1'}
  receipt={'id':'R1','entity':'TTI','tgPaymentId':'TG1','foreignAmount':35,'correspondentForeignAmount':5,'transactionCurrency':'USD','date':'2026-09-02','bankAdviceRef':'AD1','allocations':[{'targetType':'UNAPPLIED_TG','foreignAmount':35}]}
