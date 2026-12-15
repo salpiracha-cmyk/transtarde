@@ -157,12 +157,50 @@
   const button=document.createElement('button');button.textContent='Confirm previous save';box.append(note,button);host.prepend(box);
   button.onclick=async()=>{if(busy)return;busy=true;button.disabled=true;try{await window.TT_SHARED_SYNC.commitMillAction(intent.key,intent.record,intent.before,intent.prefix,intent.arrivalBefore);localStorage.removeItem(token);note.textContent=intent.label+' saved. Reopen the screen to review it. Your current draft is retained.';button.remove();}catch(e){note.textContent=e.message;button.disabled=false;}finally{busy=false;}};
  }
- function showRecovery(){for(let i=0;i<localStorage.length;i++){const token=localStorage.key(i);if(!token.startsWith('tt_ui_mill_action_'+access().userId+'_'))continue;try{const intent=JSON.parse(localStorage.getItem(token));if(token!==tokenFor(intent.key,intent.record))continue;const mill=typeof currentMill==='undefined'?null:currentMill;if(mill&&String(intent.record.millId||'')&&String(mill.id)!==String(intent.record.millId))continue;pendingPanel(token,intent);}catch{}}}
+ // The owner resolved this one arrival on the PC. Match the exact user,
+ // proposed edit and original baseline before removing a device retry.
+ const resolvedArrivalEdit='7c20c6aa395578c648b58d1da04f5ade71005b8f4cb1c35c313cde33c118d86f';
+ async function discardResolvedArrivalEdit(token,raw,intent){
+  if(intent?.key!=='tt30queue'||!intent.before||!globalThis.crypto?.subtle)return false;
+  const input=new TextEncoder().encode(canonical([access().userId,intent.record,intent.before]));
+  const bytes=await crypto.subtle.digest('SHA-256',input);
+  const hash=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+  if(hash!==resolvedArrivalEdit||localStorage.getItem(token)!==raw)return false;
+  localStorage.removeItem(token);
+  document.querySelectorAll('[data-mill-action-recovery]').forEach(panel=>{if(panel.dataset.millActionRecovery===token)panel.remove();});
+  return true;
+ }
+ async function showRecovery(){
+  const tokens=Array.from({length:localStorage.length},(_,index)=>localStorage.key(index));
+  for(const token of tokens){
+   if(!token?.startsWith('tt_ui_mill_action_'+access().userId+'_'))continue;
+   try{
+    const raw=localStorage.getItem(token),intent=JSON.parse(raw);
+    if(!intent||token!==tokenFor(intent.key,intent.record))continue;
+    const mill=typeof currentMill==='undefined'?null:currentMill;
+    if(mill&&String(intent.record.millId||'')&&String(mill.id)!==String(intent.record.millId))continue;
+    if(intent?.key==='tt30queue'&&intent.before&&await discardResolvedArrivalEdit(token,raw,intent)){
+     const status=document.getElementById('queueSaveStatus');
+     if(status)status.textContent='The earlier phone edit was discarded. The saved Arrival entry is available in the list.';
+     continue;
+    }
+    if(localStorage.getItem(token)===raw)pendingPanel(token,intent);
+   }catch{}
+  }
+ }
  async function save(key,record,{before=null,arrivalBefore=null,prefix='',label='Operational record',onSaved}={}){
   if(busy)return;
   if(!access().userId||!window.TT_SHARED_SYNC?.commitMillAction){alert('Reload Milling before saving. Your entry is retained.');return;}
   const token=tokenFor(key,record),sig=signature(record,before);let intent;
-  try{intent=JSON.parse(localStorage.getItem(token)||'null');}catch{alert('The previous save needs review. Your entry is retained.');return;}
+  try{
+   const raw=localStorage.getItem(token);
+   intent=JSON.parse(raw||'null');
+   if(intent?.key==='tt30queue'&&intent.before&&await discardResolvedArrivalEdit(token,raw,intent)){
+    alert('The earlier phone edit was discarded. Review the current form before saving.');
+    return;
+   }
+   if(busy||localStorage.getItem(token)!==raw)return;
+  }catch{alert('The previous save needs review. Your entry is retained.');return;}
   if(intent&&intent.signature!==sig){if(intent.editable){try{localStorage.setItem(token+'_history_'+intent.record.id,JSON.stringify(intent));}catch{alert('The earlier unsaved entry could not be preserved. Recover it before replacing it.');return;}intent=null;}else{if(key==='tt30slips')return showPohanchSave(token,intent,undefined,true);pendingPanel(token,intent);alert('Confirm the previous save first. Your current entry is retained.');return;}}
   if(key==='tt30slips'&&intent)return showPohanchSave(token,intent,onSaved,true);
   if(!intent)intent={key,label,prefix,before,arrivalBefore,signature:sig,record:{...record,id:before?record.id:Date.now()*1000+Math.floor(Math.random()*1000)}};
