@@ -6,12 +6,17 @@ require_once __DIR__.'/mill_recovery_core.php';
 
 const PR_RECEIPT_EVENT = 'COMMODITY_RECEIPT_ACCEPTED';
 const PR_RECEIPT_MARKER = 'accountsReceiptRequested';
+const PR_RETRY_QUEUE = 'pohanch-retry-pending.json';
+const PR_RETRY_INITIALIZED = 'pohanch-retry-initialized';
 
 /** The committed Pohanch is the durable work item. Only the receipt save can assign its marker. */
-function pr_handoff_lock() {
+function pr_handoff_lock(bool $wait = true) {
     $lock = fopen(TT_DATA_DIR.'/pohanch-handoff.lock', 'c+');
-    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Pohanch handover is unavailable. Retry.');
-    return $lock;
+    if (!$lock) throw new RuntimeException('Pohanch handover is unavailable. Retry.');
+    if (flock($lock, $wait ? LOCK_EX : LOCK_EX | LOCK_NB, $busy)) return $lock;
+    fclose($lock);
+    if (!$wait && $busy) return null;
+    throw new RuntimeException('Pohanch handover is unavailable. Retry.');
 }
 
 function pr_stamp_receipt_requests(string $prior, string $candidate, ?array $arrival, array $user): string {
@@ -36,6 +41,61 @@ function pr_stamp_receipt_requests(string $prior, string $candidate, ?array $arr
     }
     unset($row);
     return $changed ? json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : $candidate;
+}
+
+/** The queue is an index of slip IDs, protected by the same lock as the save. */
+function pr_pending_retries(): array {
+    $path = TT_DATA_DIR.'/'.PR_RETRY_QUEUE;
+    clearstatcache(true, $path);
+    if (!is_file($path)) return [];
+    $raw = file_get_contents($path);
+    $pending = $raw === false ? null : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($pending) || array_filter($pending, static fn($value) => $value !== true && !is_int($value))) {
+        throw new RuntimeException('Pohanch retry queue is unreadable.');
+    }
+    return $pending;
+}
+
+function pr_save_retries(array $pending): void {
+    $path = TT_DATA_DIR.'/'.PR_RETRY_QUEUE;
+    if (!$pending) {
+        if (is_file($path) && !unlink($path)) {
+            throw new RuntimeException('Pohanch retry queue could not be cleared.');
+        }
+        return;
+    }
+    $temp = TT_DATA_DIR.'/.pohanch-retry-'.bin2hex(random_bytes(12)).'.tmp';
+    $contents = json_encode((object)$pending, JSON_THROW_ON_ERROR);
+    try {
+        if (file_put_contents($temp, $contents) !== strlen($contents) ||
+            !chmod($temp, 0600) || !rename($temp, $path)) {
+            throw new RuntimeException('Pohanch retry queue could not be saved.');
+        }
+    } finally {
+        if (is_file($temp)) unlink($temp);
+    }
+}
+
+function pr_arrival_slip(?array $arrival, string $payload): ?array {
+    if ($arrival === null) return null;
+    foreach (json_decode($payload, true, 512, JSON_THROW_ON_ERROR) as $slip) {
+        if ((string)($slip['queueId'] ?? '') === (string)$arrival['id'] && !empty($slip[PR_RECEIPT_MARKER])) {
+            return $slip;
+        }
+    }
+    return null;
+}
+
+/** Stage before committing the original slip to cover an interruption after the commit. */
+function pr_stage_receipt_retry(?array $arrival, string $payload): void {
+    $slip = pr_arrival_slip($arrival, $payload);
+    if ($slip === null) return;
+    $pending = pr_pending_retries();
+    $id = (string)$slip['id'];
+    if (($pending[$id] ?? null) !== true) {
+        $pending[$id] = true;
+        pr_save_retries($pending);
+    }
 }
 
 function pr_source_key(array $slip): string {
@@ -298,12 +358,16 @@ function pr_reconcile(?array $target = null, array $actor = [], bool $handoffLoc
     }
 }
 
-function pr_reconcile_locked(?array $target, array $actor): array {
+function pr_reconcile_locked(?array $target, array $actor, ?array $pending = null, bool $discover = false): array {
     $values = mr_read_operations_source(TT_DATA_DIR.'/operations.json', ['tt30slips'])['values'];
+    if ($pending && !isset($values['tt30slips'])) {
+        throw new RuntimeException('Saved Pohanch could not be loaded for retry.');
+    }
     $slips = json_decode($values['tt30slips'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     $candidates = [];
     foreach ($slips as $slip) {
         if (!is_array($slip) || !empty($slip['deleted']) || !empty($slip['cancelled']) || !empty($slip['reversed'])) continue;
+        if ($pending !== null && !isset($pending[(string)($slip['id'] ?? '')])) continue;
         if ($target !== null) {
             if (($slip['entity'] ?? '') !== $target['entity'] || (string)($slip['soda'] ?? '') !== $target['soda'] ||
                 ($slip['slip'] ?? '') !== $target['pohanch'] || (isset($target['id']) && $target['id'] !== (string)($slip['id'] ?? ''))) continue;
@@ -321,10 +385,18 @@ function pr_reconcile_locked(?array $target, array $actor): array {
         $key = ($slip['entity'] ?? '').'|'.$slip['bridgeId'];
         $counts[$key] = ($counts[$key] ?? 0) + 1;
     }
-    return pr_with_accounts(static function (array &$store) use ($candidates, $counts, $actor, $target): array {
+    return pr_with_accounts(static function (array &$store) use ($candidates, $counts, $actor, $target, $pending, $discover): array {
         $results = [];
         foreach ($candidates as $slip) {
             try {
+                if ($discover) {
+                    $existing = pr_existing_receipt($store, (string)$slip['entity'], $slip, pr_source_key($slip));
+                    if (($existing === null && (!empty($slip[PR_RECEIPT_MARKER]) || ($slip['printed'] ?? false) === true)) ||
+                        ($existing !== null && pr_pending_amendment($slip, $store['journals'][$existing] ?? []) !== '')) {
+                        $results[] = ['status'=>'pending','id'=>(string)$slip['id']];
+                    }
+                    continue;
+                }
                 if (($counts[$slip['entity'].'|'.($slip['bridgeId'] ?? '')] ?? 0) !== 1) {
                     throw new DomainException('The saved Pohanch needs a unique receipt identity.');
                 }
@@ -333,22 +405,66 @@ function pr_reconcile_locked(?array $target, array $actor): array {
                 $result = pr_post_receipt($store, $slip, $actor ?: (is_array($slip[PR_RECEIPT_MARKER] ?? null) ? $slip[PR_RECEIPT_MARKER] : []));
             } catch (DomainException $error) {
                 if ($target !== null) throw $error;
+                if ($discover) {
+                    // An invalid historic identity must not get a new receipt automatically.
+                    error_log('Pohanch needs Accounts review: '.($slip['slip'] ?? '').': '.$error->getMessage());
+                    continue;
+                }
                 $result = ['status'=>'review','error'=>$error->getMessage()];
             }
-            $results[] = ['pohanch'=>$slip['slip']] + $result;
+            $results[] = ($pending === null ? [] : ['id'=>(string)$slip['id']]) + ['pohanch'=>$slip['slip']] + $result;
         }
         return $results;
     });
 }
 
-/** Try immediately after the operational commit. The marker survives any outage. */
+/** Index outstanding older slips once, then reconcile strictly from the pending index. */
+function pr_retry_pending_receipts(): array {
+    $initialized = TT_DATA_DIR.'/'.PR_RETRY_INITIALIZED;
+    if (is_file($initialized) && !is_file(TT_DATA_DIR.'/'.PR_RETRY_QUEUE)) return [];
+    $lock = pr_handoff_lock(false);
+    if ($lock === null) return [];
+    try {
+        clearstatcache(true, $initialized);
+        $pending = pr_pending_retries();
+        if (!is_file($initialized)) {
+            foreach (pr_reconcile_locked(null, [], null, true) as $row) {
+                $pending[$row['id']] = true;
+            }
+            pr_save_retries($pending);
+            if (file_put_contents($initialized, "1\n") !== 2) {
+                throw new RuntimeException('Pohanch retry initialization could not be recorded.');
+            }
+        }
+        $now = time();
+        $due = array_filter($pending, static fn($value) => $value === true || $value <= $now);
+        if (!$due) return [];
+        $results = pr_reconcile_locked(null, [], $due);
+        // Rolled-back saves have no matching committed slip. Keep unresolved
+        // validation failures but give staff time to resolve them before polling again.
+        $pending = array_diff_key($pending, $due);
+        foreach ($results as $row) {
+            if ($row['status'] === 'review') $pending[$row['id']] = $now + 3600;
+        }
+        pr_save_retries($pending);
+        return $results;
+    } finally {
+        fclose($lock);
+    }
+}
+
+/** Try immediately after the operational commit. Failed handoffs stay queued. */
 function pr_try_saved_receipt(string $key, ?array $arrival, bool $printOnly, string $payload): void {
     if ($key !== 'tt30slips' || $arrival === null || $printOnly) return;
     try {
-        foreach (json_decode($payload, true, 512, JSON_THROW_ON_ERROR) as $slip) {
-            if ((string)$slip['queueId'] !== (string)$arrival['id'] || empty($slip[PR_RECEIPT_MARKER])) continue;
-            pr_reconcile(['entity'=>$slip['entity'],'soda'=>(string)$slip['soda'],'pohanch'=>$slip['slip'],'id'=>(string)$slip['id']], [], true);
-            return;
+        $slip = pr_arrival_slip($arrival, $payload);
+        if ($slip === null) return;
+        $id = (string)$slip['id'];
+        pr_reconcile(['entity'=>$slip['entity'],'soda'=>(string)$slip['soda'],'pohanch'=>$slip['slip'],'id'=>$id], [], true);
+        $pending = pr_pending_retries();
+        if (isset($pending[$id])) {
+            unset($pending[$id]);
+            pr_save_retries($pending);
         }
     } catch (Throwable $error) {
         error_log('Mill Pohanch receipt pending: '.$error->getMessage());
