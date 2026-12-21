@@ -72,7 +72,9 @@ function tt_require_report_capacity(): void {
     $waitMs = (int)round((hrtime(true)-$started)/1000000);
     if (!$lock) {
         tt_report_workload_log_busy($waitMs, $holder);
-        http_response_code(503);
+        // The app is healthy but intentionally limits concurrent report work.
+        http_response_code(429);
+        header('X-TT-Report-Busy: 1');
         header('Content-Type: application/json; charset=UTF-8');
         header_remove('ETag');
         header('Cache-Control: private, no-store');

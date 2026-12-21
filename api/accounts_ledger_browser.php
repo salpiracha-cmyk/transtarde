@@ -100,9 +100,6 @@ $user=tt_require_login();
 if(!tt_user_can_open_module($user,'Accounts'))alb_fail('Accounts permission required.',403);
 $entity=strtoupper(trim((string)($_GET['entity']??'')));
 if(!in_array($entity,['TTI','BRM','TG','ALL'],true)||($entity==='ALL'&&!isset($_GET['account']))||($entity==='ALL'&&($_GET['account']??'')!=='POSTS')||($entity!=='ALL'&&!tt_user_can_access_entity($user,$entity,'View')))alb_fail('Company access denied.',403);
-$from=alb_date((string)($_GET['from']??date('Y').'-01-01'));
-$to=alb_date((string)($_GET['to']??date('Y-m-d')));
-if($from>$to)alb_fail('From date cannot be later than To date.');
 $account=trim((string)($_GET['account']??''));
 $serviceGroup=strtoupper(trim((string)($_GET['serviceGroup']??'')));$serviceAccount=str_starts_with($account,'SERVICE|');if($serviceAccount)$serviceGroup=substr($account,8);if($serviceGroup!==''&&!isset(slg_groups()[$serviceGroup]))alb_fail('Choose a valid service ledger group.');
 $category=trim((string)($_GET['category']??'other'));if(!in_array($category,['party','supplier','customer','bank','other'],true))alb_fail('Select a valid ledger category.');
@@ -112,6 +109,15 @@ $party=trim((string)($_GET['party']??''));$parties=[];
 $query=strtolower(trim((string)($_GET['q']??'')));
 $postEntries=$account==='POSTS';
 $activity=(string)($_GET['activity']??'all');if(!in_array($activity,['all','vouchers'],true)||($activity!=='all'&&!$postEntries))alb_fail('Select a supported transaction view.');
+$to=alb_date((string)($_GET['to']??date('Y-m-d')));
+$from=alb_date((string)($_GET['from']??date('Y').'-01-01'));
+if($activity==='vouchers'){
+    // Recent Transactions covers 60 calendar dates, including the selected end date.
+    // Apply the same limit to browsers still sending the former all-dates request.
+    $earliest=max((new DateTimeImmutable($to))->modify('-59 days'),new DateTimeImmutable('0001-01-01'))->format('Y-m-d');
+    $from=isset($_GET['from'])?max($from,$earliest):$earliest;
+}
+if($from>$to)alb_fail('From date cannot be later than To date.');
 $workflowRegister=!acr_reports($user);
 
 $registerEntity=$postEntries?strtoupper(trim((string)($_GET['registerEntity']??''))):'';
@@ -285,7 +291,7 @@ if($requestedPost!==''){
 if($workflowRegister&&$postEntries)$catalog=['POSTS'=>'Post ID Register'];
 $store=alv_amendment_books($store);
 $ledgerHidden=alv_hidden($store,$postEntries?'':$to);
-$journals=array_values(array_filter((array)($store['journals']??[]),static fn($j)=>is_array($j)&&($entity==='ALL'?tt_user_can_access_entity($user,(string)($j['entity']??''),'View'):($j['entity']??'')===$entity)&&($registerEntity===''||($j['entity']??'')===$registerEntity)&&alv_posted($j)&&($j['date']??'')<=$to));
+$journals=array_values(array_filter((array)($store['journals']??[]),static fn($j)=>is_array($j)&&($entity==='ALL'?tt_user_can_access_entity($user,(string)($j['entity']??''),'View'):($j['entity']??'')===$entity)&&($registerEntity===''||($j['entity']??'')===$registerEntity)&&alv_posted($j)&&($j['date']??'')<=$to&&(!$postEntries||($j['date']??'')>=$from)));
 foreach($journals as $journal)foreach((array)($journal['lines']??[]) as $line)if(is_array($line)&&isset($line['account'])){
     $code=(string)$line['account'];if(!isset($catalog[$code]))$catalog[$code]=(string)($line['accountName']??$code);
 }
@@ -315,7 +321,7 @@ foreach($journals as $journal){
             if($millCash)continue;
         }
         if(!empty($journal['amendedByPostId'])||(!empty($journal['reversalOf'])&&(!empty($store['journals'][$journal['reversalOf']]['amendedByPostId']))))continue;
-        $date=(string)$journal['date'];if($date<$from)continue;
+        $date=(string)$journal['date'];
         $registerRow=['entity'=>(string)$journal['entity'],'bookCurrency'=>$journal['entity']==='TG'?'AED':'PKR','sourceType'=>(string)($journal['sourceType']??''),'accountingEvent'=>$event,'deleteReason'=>apd_delete_reason($store,$journal,$user,$deleteRecordIndex),'canDelete'=>apd_supported($store,$journal,$deleteRecordIndex)&&function_exists('tt_post_correction_allowed')&&tt_post_correction_allowed($user,$journal)&&tt_user_can_access_entity($user,(string)$journal['entity'],'Edit'),'date'=>$date,'voucher'=>(string)($journal['id']??''),'account'=>'POSTS','accountName'=>(string)$journal['entity'],'reference'=>(string)($journal['reference']??''),'originalNarration'=>(string)($journal['narration']??''),'narration'=>(string)$event['displayNarration'].(str_starts_with((string)($journal['meta']['notes']??''),'Mirrored settlement for Pakistan receipt ')?' · '.(string)$journal['meta']['notes']:''),'publicPostId'=>tt_accounts_public_post($store,$journal),'amendmentNote'=>tt_accounts_amendment_note($journal,$store),'party'=>alb_register_party($store,$journal).(!empty($store['exportReceipts'][(string)($journal['meta']['receiptId']??'')]['replacementReceiptId'])?' · Corrected by '.$store['exportReceipts'][(string)$journal['meta']['receiptId']]['replacementReceiptId']:''),'debit'=>round((float)($journal['totalDebit']??0),2),'credit'=>round((float)($journal['totalCredit']??0),2),'balance'=>null];
         if(($journal['entity']??'')==='TG'){
             $totals=[];
