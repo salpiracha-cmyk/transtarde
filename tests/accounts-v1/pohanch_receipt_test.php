@@ -35,17 +35,34 @@ try {
         'sodaNo'=>'fixture-soda','commodity'=>'RICE','rate'=>105,'locationId'=>'mill-1','broker'=>'Fixture Broker']]];
     $path = TT_DATA_DIR.'/accounts.json';
     file_put_contents($path,json_encode($books));
-    $first = pr_reconcile();
+    $first = pr_retry_pending_receipts();
+    check(is_file(PR_RETRY_INITIALIZED) && pr_pending_retries()===[], 'One-time recovery did not drain the queue.');
     check(count($first)===1 && $first[0]['amount']===4960642.5,'Expected historical rate, KAT and marked slip only.');
     $posted = file_get_contents($path);
+    check(pr_retry_pending_receipts()===[] && $posted===file_get_contents($path),'An idle retry changed the books.');
     check(pr_reconcile()[0]['status']==='existing' && $posted===file_get_contents($path),'Retry duplicated a receipt or changed books.');
     $changes = array_replace($record,['unloadingDate'=>'2026-11-10','bags'=>490,'payableWeight'=>50000,'brokenKat'=>80]);
     $amended = pr_stamp_receipt_requests($marked,json_encode([$changes]),['id'=>'arrival-1'],$actor);
     pr_validate_amendments($marked,$amended);
     check(file_get_contents($path)===$posted,'Validation must not write the ledger before Mill saves.');
     $record = json_decode($amended,true)[0];
+    pr_stage_receipt_retry(['id'=>'arrival-1'], $amended);
+    check(isset(pr_pending_retries()['fixture-1']), 'Pohanch must be queued before the operational commit.');
+    check(pr_retry_pending_receipts()[0]['status']==='existing' && file_get_contents($path)===$posted,
+        'A rolled-back amendment must not post changes.');
+    pr_stage_receipt_retry(['id'=>'arrival-1'], $amended);
     file_put_contents(TT_DATA_DIR.'/operations.json',json_encode(['values'=>['tt30slips'=>json_encode([$record,$old])]]));
-    $after = pr_reconcile();
+    rename($path,$path.'.offline');
+    try {
+        pr_retry_pending_receipts();
+        check(false,'Unavailable Accounts should keep the pending retry.');
+    } catch (RuntimeException $error) {
+        check(isset(pr_pending_retries()['fixture-1']), 'Transient error lost queued work.');
+    } finally {
+        rename($path.'.offline',$path);
+    }
+    $after = pr_retry_pending_receipts();
+    check(pr_pending_retries()===[], 'Successful amendment did not drain the queue.');
     check($after[0]['status']==='amended' && $after[0]['journalId']==='FIXTURE-1','Amendment must update the original receipt.');
     $amendedBooks = json_decode(file_get_contents($path),true);
     $receipt = $amendedBooks['journals']['FIXTURE-1'];
@@ -85,7 +102,10 @@ try {
     foreach ($legacyIdentity['events'] as &$event) $event['sourceKey']='old-key';
     unset($event);
     check(pr_post_receipt($legacyIdentity,$old,[])['status']==='existing','Legacy reference was not recognized.');
-    echo "PASS durable Pohanch marker, saved valuation, issued history recovery, audited amendment, retry and billed protection\n";
+    pr_stage_receipt_retry(['id'=>'arrival-1'], json_encode([$record]));
+    pr_try_saved_receipt('tt30slips',['id'=>'arrival-1'],false,json_encode([$record]));
+    check(pr_pending_retries()===[], 'A confirmed immediate handoff must clear its queued retry.');
+    echo "PASS pending-only retry, transient recovery, durable Pohanch marker, saved valuation, issued history recovery, audited amendment, retry and billed protection\n";
 } finally {
     foreach (glob(TT_DATA_DIR.'/*') as $file) unlink($file);
     rmdir(TT_DATA_DIR);

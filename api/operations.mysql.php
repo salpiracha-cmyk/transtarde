@@ -885,6 +885,7 @@ function operations_file_fallback(array $user): never {
             }
             $keyVersion=(int)($store['meta'][$key]['version']??0);
             if($nextValues!==$beforeValues){
+                if($key==='tt30slips'&&!$printOnly)pr_stage_receipt_retry($arrivalBefore,(string)$nextValues[$key]);
                 $encoded=json_encode($store,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
                 rewind($handle);if(!ftruncate($handle,0)||fwrite($handle,$encoded)!==strlen($encoded))throw new RuntimeException('Shared operational storage could not be written.');fflush($handle);unset($encoded);
             }
@@ -1110,6 +1111,7 @@ try {
         $history=$db->prepare('INSERT INTO tt_operation_history (storage_key,version,payload_sha256,updated_at,updated_by,updated_by_user,updated_by_module) VALUES (?,?,?,?,?,?,?)');
         $history->execute([$changedKey,$newVersion,hash('sha256',$changedValue),$now,$name,$userId,$writer]);
     }
+    if($key==='tt30slips'&&!$printOnly)pr_stage_receipt_retry($arrivalBefore,(string)$nextValues[$key]);
     $db->commit();lsc_unlock($localSalesLock??null);
     if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$version,'keyVersion'=>$version,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($oldPayload,(string)($nextValues[$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
