@@ -6,8 +6,8 @@ require_once __DIR__.'/mill_recovery_core.php';
 
 const PR_RECEIPT_EVENT = 'COMMODITY_RECEIPT_ACCEPTED';
 const PR_RECEIPT_MARKER = 'accountsReceiptRequested';
-const PR_RETRY_QUEUE = TT_DATA_DIR.'/pohanch-retry-pending.json';
-const PR_RETRY_INITIALIZED = TT_DATA_DIR.'/pohanch-retry-initialized';
+const PR_RETRY_QUEUE = 'pohanch-retry-pending.json';
+const PR_RETRY_INITIALIZED = 'pohanch-retry-initialized';
 
 /** The committed Pohanch is the durable work item. Only the receipt save can assign its marker. */
 function pr_handoff_lock(bool $wait = true) {
@@ -45,9 +45,10 @@ function pr_stamp_receipt_requests(string $prior, string $candidate, ?array $arr
 
 /** The queue is an index of slip IDs, protected by the same lock as the save. */
 function pr_pending_retries(): array {
-    clearstatcache(true, PR_RETRY_QUEUE);
-    if (!is_file(PR_RETRY_QUEUE)) return [];
-    $raw = file_get_contents(PR_RETRY_QUEUE);
+    $path = TT_DATA_DIR.'/'.PR_RETRY_QUEUE;
+    clearstatcache(true, $path);
+    if (!is_file($path)) return [];
+    $raw = file_get_contents($path);
     $pending = $raw === false ? null : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
     if (!is_array($pending) || array_filter($pending, static fn($value) => $value !== true && !is_int($value))) {
         throw new RuntimeException('Pohanch retry queue is unreadable.');
@@ -56,8 +57,9 @@ function pr_pending_retries(): array {
 }
 
 function pr_save_retries(array $pending): void {
+    $path = TT_DATA_DIR.'/'.PR_RETRY_QUEUE;
     if (!$pending) {
-        if (is_file(PR_RETRY_QUEUE) && !unlink(PR_RETRY_QUEUE)) {
+        if (is_file($path) && !unlink($path)) {
             throw new RuntimeException('Pohanch retry queue could not be cleared.');
         }
         return;
@@ -66,7 +68,7 @@ function pr_save_retries(array $pending): void {
     $contents = json_encode((object)$pending, JSON_THROW_ON_ERROR);
     try {
         if (file_put_contents($temp, $contents) !== strlen($contents) ||
-            !chmod($temp, 0600) || !rename($temp, PR_RETRY_QUEUE)) {
+            !chmod($temp, 0600) || !rename($temp, $path)) {
             throw new RuntimeException('Pohanch retry queue could not be saved.');
         }
     } finally {
@@ -418,18 +420,19 @@ function pr_reconcile_locked(?array $target, array $actor, ?array $pending = nul
 
 /** Index outstanding older slips once, then reconcile strictly from the pending index. */
 function pr_retry_pending_receipts(): array {
-    if (is_file(PR_RETRY_INITIALIZED) && !is_file(PR_RETRY_QUEUE)) return [];
+    $initialized = TT_DATA_DIR.'/'.PR_RETRY_INITIALIZED;
+    if (is_file($initialized) && !is_file(TT_DATA_DIR.'/'.PR_RETRY_QUEUE)) return [];
     $lock = pr_handoff_lock(false);
     if ($lock === null) return [];
     try {
-        clearstatcache(true, PR_RETRY_INITIALIZED);
+        clearstatcache(true, $initialized);
         $pending = pr_pending_retries();
-        if (!is_file(PR_RETRY_INITIALIZED)) {
+        if (!is_file($initialized)) {
             foreach (pr_reconcile_locked(null, [], null, true) as $row) {
                 $pending[$row['id']] = true;
             }
             pr_save_retries($pending);
-            if (file_put_contents(PR_RETRY_INITIALIZED, "1\n") !== 2) {
+            if (file_put_contents($initialized, "1\n") !== 2) {
                 throw new RuntimeException('Pohanch retry initialization could not be recorded.');
             }
         }

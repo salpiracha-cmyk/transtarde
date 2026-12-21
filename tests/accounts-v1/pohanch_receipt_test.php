@@ -36,7 +36,7 @@ try {
     $path = TT_DATA_DIR.'/accounts.json';
     file_put_contents($path,json_encode($books));
     $first = pr_retry_pending_receipts();
-    check(is_file(PR_RETRY_INITIALIZED) && pr_pending_retries()===[], 'One-time recovery did not drain the queue.');
+    check(is_file(TT_DATA_DIR.'/'.PR_RETRY_INITIALIZED) && pr_pending_retries()===[], 'One-time recovery did not drain the queue.');
     check(count($first)===1 && $first[0]['amount']===4960642.5,'Expected historical rate, KAT and marked slip only.');
     $posted = file_get_contents($path);
     check(pr_retry_pending_receipts()===[] && $posted===file_get_contents($path),'An idle retry changed the books.');
