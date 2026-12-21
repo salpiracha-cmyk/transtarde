@@ -105,6 +105,14 @@ try {
     pr_stage_receipt_retry(['id'=>'arrival-1'], json_encode([$record]));
     pr_try_saved_receipt('tt30slips',['id'=>'arrival-1'],false,json_encode([$record]));
     check(pr_pending_retries()===[], 'A confirmed immediate handoff must clear its queued retry.');
+    $invalid = array_replace($row, ['id'=>'fixture-3','bridgeId'=>'fixture-3','queueId'=>'arrival-3',
+        'slip'=>'PH-90003','sourceSodaId'=>'unknown',PR_RECEIPT_MARKER=>['userId'=>10]]);
+    $invalidPayload=json_encode([$record,$old,$invalid]);
+    pr_stage_receipt_retry(['id'=>'arrival-3'],$invalidPayload);
+    file_put_contents(TT_DATA_DIR.'/operations.json',json_encode(['values'=>['tt30slips'=>$invalidPayload]]));
+    check(pr_retry_pending_receipts()[0]['status']==='review' &&
+        pr_pending_retries()['fixture-3']>time(),'A validation error must remain pending with backoff.');
+    check(pr_retry_pending_receipts()===[],'An unresolved review must not be read again immediately.');
     echo "PASS pending-only retry, transient recovery, durable Pohanch marker, saved valuation, issued history recovery, audited amendment, retry and billed protection\n";
 } finally {
     foreach (glob(TT_DATA_DIR.'/*') as $file) unlink($file);

@@ -49,7 +49,7 @@ function pr_pending_retries(): array {
     if (!is_file(PR_RETRY_QUEUE)) return [];
     $raw = file_get_contents(PR_RETRY_QUEUE);
     $pending = $raw === false ? null : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-    if (!is_array($pending) || array_filter($pending, static fn($value) => $value !== true)) {
+    if (!is_array($pending) || array_filter($pending, static fn($value) => $value !== true && !is_int($value))) {
         throw new RuntimeException('Pohanch retry queue is unreadable.');
     }
     return $pending;
@@ -90,7 +90,7 @@ function pr_stage_receipt_retry(?array $arrival, string $payload): void {
     if ($slip === null) return;
     $pending = pr_pending_retries();
     $id = (string)$slip['id'];
-    if (!isset($pending[$id])) {
+    if (($pending[$id] ?? null) !== true) {
         $pending[$id] = true;
         pr_save_retries($pending);
     }
@@ -383,7 +383,7 @@ function pr_reconcile_locked(?array $target, array $actor, ?array $pending = nul
         $key = ($slip['entity'] ?? '').'|'.$slip['bridgeId'];
         $counts[$key] = ($counts[$key] ?? 0) + 1;
     }
-    return pr_with_accounts(static function (array &$store) use ($candidates, $counts, $actor, $target, $discover): array {
+    return pr_with_accounts(static function (array &$store) use ($candidates, $counts, $actor, $target, $pending, $discover): array {
         $results = [];
         foreach ($candidates as $slip) {
             try {
@@ -410,7 +410,7 @@ function pr_reconcile_locked(?array $target, array $actor, ?array $pending = nul
                 }
                 $result = ['status'=>'review','error'=>$error->getMessage()];
             }
-            $results[] = ['pohanch'=>$slip['slip']] + $result;
+            $results[] = ($pending === null ? [] : ['id'=>(string)$slip['id']]) + ['pohanch'=>$slip['slip']] + $result;
         }
         return $results;
     });
@@ -433,11 +433,17 @@ function pr_retry_pending_receipts(): array {
                 throw new RuntimeException('Pohanch retry initialization could not be recorded.');
             }
         }
-        if (!$pending) return [];
-        $results = pr_reconcile_locked(null, [], $pending);
-        // Rolled-back saves have no matching committed slip. Validation failures
-        // are reported for review and can still be retried from Accounts.
-        pr_save_retries([]);
+        $now = time();
+        $due = array_filter($pending, static fn($value) => $value === true || $value <= $now);
+        if (!$due) return [];
+        $results = pr_reconcile_locked(null, [], $due);
+        // Rolled-back saves have no matching committed slip. Keep unresolved
+        // validation failures but give staff time to resolve them before polling again.
+        $pending = array_diff_key($pending, $due);
+        foreach ($results as $row) {
+            if ($row['status'] === 'review') $pending[$row['id']] = $now + 3600;
+        }
+        pr_save_retries($pending);
         return $results;
     } finally {
         fclose($lock);
