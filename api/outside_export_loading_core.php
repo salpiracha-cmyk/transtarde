@@ -73,13 +73,13 @@ function oel_deal_remaining(array $deal,array $root,string $excludeLot=''):float
     return max(0,round((float)($deal['quantityMT']??0)-array_sum($used),6));
 }
 
-function oel_deal_choices(array $root,array $deals,array $mills,string $entity,string $contract,string $today):array {
+function oel_deal_choices(array $root,array $deals,array $mills,string $entity,string $contract,string $today,bool $includeReserved=false):array {
     $choices=[];
     foreach($deals as $id=>$deal){
         $mill=(string)(($deal['outsideMillId']??'')?:oel_default_mill_id((string)($deal['party']??''),$mills));
         if(!isset($mills[$mill])||!oel_open_deal($deal,$entity,$contract)||($deal['date']??'')>$today)continue;
         $remaining=oel_deal_remaining($deal,$root);
-        if($remaining<=0)continue;
+        if($remaining<=0&&!$includeReserved)continue;
         $choices[]=['id'=>(string)$id,'millId'=>$mill,'millName'=>$mills[$mill],
             'label'=>($deal['reference']??'')?:((string)($deal['party']??'').' · '.$id),'remainingMT'=>$remaining];
     }
