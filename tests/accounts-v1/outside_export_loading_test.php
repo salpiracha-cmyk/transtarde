@@ -60,6 +60,7 @@ try{
 }
 
 ok(oel_deal_choices($reserved,['D1'=>array_replace($eligible,['quantityMT'=>27])],['M1'=>'Khan Rice Mills, Punjab'],'TTI','AMT',$today)===[],'Fully reserved SODAs are excluded');
+ok(oel_deal_choices($reserved,['D1'=>array_replace($eligible,['quantityMT'=>27])],['M1'=>'Khan Rice Mills, Punjab'],'TTI','AMT',$today,true)[0]['remainingMT']===0.0,'Named mill lookup distinguishes a reserved agreement from a missing one');
 reject(fn()=>oel_change($reserved,$export,'Exports',$assign+['route'=>'EXPORTS'],['D1'=>array_replace($eligible,['outsideMillId'=>'M2'])],$today),'The lot cannot substitute a different mill at assignment');
 
 $documentEntry=array_diff_key($actual,array_flip(['seal','truck','evidence']));

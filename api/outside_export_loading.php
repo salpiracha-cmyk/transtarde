@@ -33,7 +33,8 @@ try{
         $entity=oel_company($process,$contract);
         if(!$contract||!in_array($entity,['TTI','BRM'],true)||!oel_right($user,'Exports',$entity,'View'))oel_out(['ok'=>false,'error'=>'This sales contract is unavailable.'],403);
         $mills=oel_mill_choices(tt_list_masters());
-        $choices=oel_deal_choices($root,$deals,$mills,$entity,$ref,$today);
+        $includeReserved=($_GET['include_reserved']??'')==='1';
+        $choices=oel_deal_choices($root,$deals,$mills,$entity,$ref,$today,$includeReserved);
         oel_out(['ok'=>true,'choices'=>array_values(array_filter($choices,static fn($choice)=>os_location($user,$choice['millName'])))]);
     }
     $viewLot=$module==='Exports'&&isset($_GET['lot'])?oel_text($_GET['lot'],160):'';
