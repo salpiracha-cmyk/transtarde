@@ -21,7 +21,7 @@ context.globalThis=context;
 let source=fs.readFileSync(__dirname+'/../../exports/app.js','utf8');
 const mutableExportOverrides=source.split('\n').filter(line=>/^[A-Za-z_$][\w$]*\s*=\s*function\s*\(/.test(line)).map(line=>line.match(/^([A-Za-z_$][\w$]*)/)[1]);
 assert.deepEqual(mutableExportOverrides,[],'Export module must not contain mutable function override assignments');
-source=source.replace('mount();','window.__EXPORT_TEST__={addDays,addBankDays,parseContractText,parseLCText,paymentText,lcSpecificTerms,effectiveTerms,documentsPresented,inspectionDocumentName,packingPrefix,unitRate,makeShipment,salesContractPrint,purchaseOrderPrint,commercialInvoiceDoc,tgInternalCommercialInvoiceDoc,packingListDoc,phytoInvoiceDoc,blDraftDoc,coveringDoc,lcControlDoc,lcDraftDoc,actualRows,millActualsComplete,fiGdRows,applyProductMaster,productLabel,productMasters,contractProductMasters,contractProductOptionsHTML,contractProductLabel,qualityDescription,contractSpecRows,currentCropYear,millLocations,brokenEntry,normalizeBrokenEntry,brokenEntryValid,finishChoices,DEFAULT_QUALITY,CONTAINER_RE,state};\nmount();');
+source=source.replace('mount();','window.__EXPORT_TEST__={addDays,addBankDays,parseContractText,parseLCText,paymentText,lcSpecificTerms,effectiveTerms,documentsPresented,inspectionDocumentName,packingPrefix,unitRate,makeShipment,salesContractPrint,purchaseOrderPrint,commercialInvoiceDoc,tgInternalCommercialInvoiceDoc,packingListDoc,phytoInvoiceDoc,blDraftDoc,coveringDoc,lcControlDoc,lcDraftDoc,actualRows,millActualsComplete,fiGdRows,applyProductMaster,productLabel,productMasters,contractProductMasters,contractProductOptionsHTML,contractProductLabel,qualityDescription,contractSpecRows,currentCropYear,millLocations,brokenEntry,normalizeBrokenEntry,brokenEntryValid,finishChoices,DEFAULT_QUALITY,CONTAINER_RE,state,loadingQuantityIssue,canStartShipment,processCard};\nmount();');
 vm.runInNewContext(source,context,{filename:'app.js'});
 const t=window.__EXPORT_TEST__;
 assert.equal(t.addDays('',2),'','Blank contract date must not produce an invalid deadline');
@@ -330,3 +330,19 @@ const cornLot={...t.makeShipment(cornContract),kind:'lot',contractRef:cornContra
 assert.equal(t.actualRows(cornLot,cornContract)[0].bags,0);assert.equal(t.actualRows(cornLot,cornContract)[0].netKg,27470);assert.equal(t.millActualsComplete(cornLot),false,'Corn actuals require explicit loading completion');
 cornLot.millLoadingCompleted=true;assert.equal(t.millActualsComplete(cornLot),true);const cornCustom=t.commercialInvoiceDoc(cornLot,cornContract,true),cornPacking=t.packingListDoc(cornLot,cornContract,true);assert.match(cornCustom,/27\.470/,'Revised Customs Invoice uses actual tonnes');assert.match(cornPacking,/27[,.]?470|27470/,'Revised Customs Packing List uses actual net');
 console.log('PASS corn final/customs actual weights and bulk zero-bag output');
+
+// The first shipment may have inherited zero from an incomplete draft.
+const eslContract={...structuredClone(c),id:'ESL-C',ref:'TTI/ESL/01',qty:108,containers:4,tolerance:0,issued:true,status:'Contract Received'};
+const eslProcess={...t.makeShipment(eslContract),plannedQty:0,containers:0};
+t.state.contracts.push(eslContract);
+t.state.shipments.push(eslProcess);
+assert.equal(t.canStartShipment({...eslContract,issued:false,status:'Draft',qty:0}),false);
+assert.equal(t.canStartShipment(eslContract),true);
+assert.match(t.processCard(eslProcess),/Contract 108\.000 MT · Balance 108\.000 MT/);
+assert.equal(t.loadingQuantityIssue(eslContract,[],4*27),'');
+assert.equal(t.loadingQuantityIssue(eslContract,[{plannedQty:27}],3*27),'');
+assert.match(t.loadingQuantityIssue(eslContract,[{plannedQty:27,completed:true}],4*27),/Already planned: 27\.000 MT/);
+assert.equal(t.loadingQuantityIssue(eslContract,[{plannedQty:27,cancelled:true}],4*27),'');
+assert.equal(t.loadingQuantityIssue({...eslContract,tolerance:10},[],118.8),'');
+assert.match(t.loadingQuantityIssue({...eslContract,qty:0},[],108),/valid quantity/);
+console.log('PASS saved contract quantity, completed/cancelled lots, tolerance and draft shipment guard');

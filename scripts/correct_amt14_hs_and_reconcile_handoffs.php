@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require dirname(__DIR__).'/auth_store.php';
+require_once dirname(__DIR__).'/api/export_loading_quantity.php';
 require_once dirname(__DIR__).'/api/exmill_queue_core.php';
 require_once dirname(__DIR__).'/api/exmill_correction_core.php';
 
@@ -36,14 +37,14 @@ function amt14_correct_codes(array &$root): array {
     return $result;
 }
 
-function amt14_correct_payload(string $payload): array {
+function deployment_update_export_payload(string $payload, callable $change): array {
     $root = json_decode($payload,true,512,JSON_THROW_ON_ERROR);
     if (!is_array($root)) throw new RuntimeException('Invalid Exports storage.');
-    $result = amt14_correct_codes($root);
+    $result = $change($root);
     return [array_sum($result)>0 ? json_encode($root,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR) : $payload,$result];
 }
 
-function amt14_update_exports(): array {
+function deployment_update_exports(callable $change, string $by): array {
     $env = static fn($key) => defined('TT_DB_'.$key) ? (string)constant('TT_DB_'.$key) : (string)getenv('TT_DB_'.$key);
     if ($env('HOST')!=='' && $env('NAME')!=='' && $env('USER')!=='') {
         $db = new PDO('mysql:host='.$env('HOST').';dbname='.$env('NAME').';charset=utf8mb4',$env('USER'),$env('PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
@@ -52,10 +53,9 @@ function amt14_update_exports(): array {
             $select = $db->prepare('SELECT payload, version FROM tt_operation_records WHERE storage_key=? FOR UPDATE');
             $select->execute([AMT14_SOURCE]);
             $record = $select->fetch(PDO::FETCH_ASSOC);
-            [$payload,$result] = amt14_correct_payload((string)($record['payload']??'{}'));
+            [$payload,$result] = deployment_update_export_payload((string)($record['payload']??'{}'), $change);
             if (array_sum($result)>0) {
                 $version = (int)$record['version']+1;
-                $by = 'Owner-authorized TG/AMT/14 HS-code correction';
                 $db->prepare("UPDATE tt_operation_records SET payload=?,version=?,updated_at=UTC_TIMESTAMP(6),updated_by=?,updated_by_user=NULL,updated_by_module='System' WHERE storage_key=?")
                     ->execute([$payload,$version,$by,AMT14_SOURCE]);
                 $db->prepare("INSERT INTO tt_operation_history (storage_key,version,payload_sha256,updated_at,updated_by,updated_by_user,updated_by_module) VALUES (?,?,?,UTC_TIMESTAMP(6),?,NULL,'System')")
@@ -68,8 +68,8 @@ function amt14_update_exports(): array {
             throw $error;
         }
     }
-    return amt14_locked_file(TT_DATA_DIR.'/operations.json',static function(array &$store): array {
-        [$payload,$result] = amt14_correct_payload((string)($store['values'][AMT14_SOURCE]??'{}'));
+    return amt14_locked_file(TT_DATA_DIR.'/operations.json',static function(array &$store) use ($change): array {
+        [$payload,$result] = deployment_update_export_payload((string)($store['values'][AMT14_SOURCE]??'{}'), $change);
         if (array_sum($result)>0) {
             $store['values'][AMT14_SOURCE] = $payload;
             $store['meta'][AMT14_SOURCE]['version'] = (int)($store['meta'][AMT14_SOURCE]['version']??0)+1;
@@ -154,7 +154,14 @@ function amt14_reconcile_handoffs(array &$store): array {
 
 if (realpath((string)($_SERVER['SCRIPT_FILENAME']??''))===__FILE__) {
     try {
-        echo 'AMT14_HS='.json_encode(amt14_update_exports(),JSON_THROW_ON_ERROR).PHP_EOL;
+        echo 'AMT14_HS='.json_encode(deployment_update_exports('amt14_correct_codes','Owner-authorized TG/AMT/14 HS-code correction'),JSON_THROW_ON_ERROR).PHP_EOL;
+        $eslCorrection = static function (array &$root): array {
+            $contract = elq_active_contracts($root)['TTI/ESL/01'] ?? null;
+            if (!$contract || (float)($contract['qty'] ?? 0) !== 108.0 ||
+                (int)($contract['containers'] ?? 0) !== 4) return ['processes'=>0];
+            return ['processes'=>elq_sync_processes($root, 'TTI/ESL/01')];
+        };
+        echo 'ESL01_QUANTITY='.json_encode(deployment_update_exports($eslCorrection,'Owner-authorized TTI/ESL/01 shipment quantity correction'),JSON_THROW_ON_ERROR).PHP_EOL;
         echo 'ACCOUNTS_HANDOFFS='.json_encode(amt14_locked_file(TT_DATA_DIR.'/accounts.json','amt14_reconcile_handoffs'),JSON_THROW_ON_ERROR).PHP_EOL;
     } catch (Throwable) {
         fwrite(STDERR,"The HS-code or handoff reconciliation could not complete.\n");

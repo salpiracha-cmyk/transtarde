@@ -328,6 +328,9 @@ function os_root_projection(array $u,array $root): ?array {
         }
         $refs[(string)($row['ref']??'')]=true;
         $clean=$commercial?$row:os_fields($row,'id ref seller customerId status cancelled commodity product variety productIdentityCode baseVariety riceType productStage brokenText brokenGrade quality packings packingUnit inspection shippingLine');
+        if(!$commercial&&$exports&&os_any($u,'Exports',['loading','active','home'])){
+            $clean+=os_fields($row,'qty tolerance containers received issued shipmentMode');
+        }
         if(!$commercial&&isset($clean['packings']))$clean['packings']=array_map('os_physical_packing',(array)$clean['packings']);
         $contracts[]=$clean;
     }
