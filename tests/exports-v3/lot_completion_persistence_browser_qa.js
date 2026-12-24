@@ -149,7 +149,7 @@ async function ready(page,quota=false){
  });
  await check('A lost acknowledgement confirms the same final lot, parent and contract with one scoped write',async()=>{
   const p=await pageFor();await ready(p);await p.evaluate(()=>{
-   remoteChange('transtrade_export_v3_operational',root=>{root.shipments.find(s=>s.id==='P-FOCUS').plannedQty=27;return root});
+   remoteChange('transtrade_export_v3_operational',root=>{root.contracts.find(c=>c.id==='CT-FOCUS').qty=27;return root});
    loseCompletionAck=true;__focusQA.open('L-FOCUS','output');
   });await p.locator('#completeLot').click();
   await p.waitForFunction(()=>archives.length===1);
