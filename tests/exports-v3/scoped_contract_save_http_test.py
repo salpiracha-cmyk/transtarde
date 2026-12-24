@@ -100,24 +100,29 @@ function tt_user_can_open_module($u,$m){return true;}
             {'action':'prepend','path':['audits',None],'value':[draft_audit]},
         ],{'id':'NEW','auditId':draft_audit['id'],'guards':{}})
         assert status==200 and saved['keyVersion']==6 and saved['contractReceipt']['auditId']==draft_audit['id'], saved
+        premature={'id':'NEW-P','kind':'process','contractRef':'NEW/001','plannedQty':0}
+        premature_status,premature_result=send(6,[
+            {'action':'append','path':['shipments',None],'value':[premature]},
+        ])
+        assert premature_status==403 and 'Issue the sales contract' in premature_result['error'], premature_result
         issue_audit={**draft_audit,'id':'AUD-QA-ISSUE','action':'Created'}
         status,saved=send(6,[
             {'action':'set','path':['contracts',{'id':'NEW'},'issued'],'value':True},
             {'action':'set','path':['contracts',{'id':'NEW'},'status'],'value':'Awaiting Customer Confirmation'},
             {'action':'set','path':['contracts',{'id':'NEW'},'qty'],'value':50},
-            {'action':'append','path':['shipments',None],'value':[{'id':'NEW-P','kind':'process','contractRef':'NEW/001','plannedQty':50}]},
+            {'action':'append','path':['shipments',None],'value':[premature]},
             {'action':'set','path':['customers',{'id':'CU'},'nextSeq'],'value':2},
             {'action':'prepend','path':['audits',None],'value':[issue_audit]},
         ],{'id':'NEW','auditId':issue_audit['id'],'processId':'NEW-P','guards':{'contracts':{'NEW':draft}}})
         assert status==200 and saved['keyVersion']==7 and saved['contractReceipt']['auditId']==issue_audit['id'], saved
         state=json.loads(saved['value'])
         assert state['contracts'][1]['issued'] and state['contracts'][1]['qty']==50
+        assert state['shipments'][1]['plannedQty']==50
         assert len(state['shipments'])==2 and state['shipments'][0]['bagOrders']==shipment['bagOrders']
         assert state['customers'][0]['nextSeq']==2
         status,saved=send(7,[
             {'action':'set','path':['contracts',{'id':'NEW'},'qty'],'value':60},
             {'action':'append','path':['contracts',{'id':'NEW'},'versions',None],'value':[{'at':'2026-11-05T00:00:00Z','snapshot':{'qty':50}}]},
-            {'action':'set','path':['shipments',{'id':'NEW-P'},'plannedQty'],'value':60},
         ])
         assert status==200 and saved['keyVersion']==8, saved
         state=json.loads(saved['value'])

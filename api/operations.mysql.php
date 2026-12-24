@@ -520,7 +520,12 @@ function operations_merge_export(string $currentJson, string $incomingJson, stri
     $current = json_decode($currentJson, true);
     $incoming = json_decode($incomingJson, true);
     if (in_array($sourceModule, ['Accounts','Mill','Milling'], true) && (!is_array($current) || !isset($current['contracts'], $current['shipments']) || !is_array($current['contracts']) || !is_array($current['shipments']))) throw new DomainException('Exports must initialize its records before another module can add updates.');
-    if (!is_array($current)) return $incomingJson;
+    if (!is_array($current)) {
+        if (!is_array($incoming)) return $incomingJson;
+        elq_validate_new_shipments([], $incoming);
+        elq_sync_processes($incoming);
+        return json_encode($incoming, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
     if (!is_array($incoming)) return $currentJson;
     $applyTombstones = static function (array $merged) use ($current, $incoming, $sourceModule, $actor): array {
         $authoritative = strcasecmp($sourceModule, 'Exports') === 0 || strcasecmp($sourceModule, 'Super Admin') === 0;
@@ -780,7 +785,10 @@ function operations_merge_export(string $currentJson, string $incomingJson, stri
     // while Accounts and Milling keep their additive alert merge branches.
     $merged['alerts'] = array_values((array)($incoming['alerts'] ?? []));
     $merged['audits'] = ep_merge_audits((array)($current['audits'] ?? []), (array)($incoming['audits'] ?? []));
-    return json_encode($applyTombstones(operations_sync_contract_hs_codes($current,$merged)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $merged = $applyTombstones(operations_sync_contract_hs_codes($current,$merged));
+    elq_validate_new_shipments($current, $merged);
+    elq_sync_processes($merged);
+    return json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 }
 
 /**
