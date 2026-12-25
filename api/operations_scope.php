@@ -489,6 +489,9 @@ function os_prepare_write(array $u,string $key,string $incomingJson,array $value
     $shown=json_decode((string)($visible[$key]??'[]'),true);
     $partial=[];
     if($key==='transtrade_export_v3_operational'){
+        if (array_key_exists('deletedFi', $incoming)) throw new DomainException('FI deletion history cannot be changed.');
+        // Exclude the private archive from reconstruction. The authoritative merge retains it.
+        unset($old['deletedFi']);
         foreach((array)($shown['shipments']??[]) as $lot)foreach((array)($lot['millActuals']??[]) as $actual)if(!empty($actual['_ttPartialActual']))$partial[(string)($lot['id']??'')][os_identity($actual)]=true;
         foreach($old['shipments']??[] as $i=>$lot)foreach($lot['millActuals']??[] as $j=>$actual)if(isset($partial[(string)($lot['id']??'')][os_identity($actual)]))$old['shipments'][$i]['millActuals'][$j]['contributions']=os_actual_contributions($actual);
     }
