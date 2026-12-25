@@ -10,12 +10,13 @@ const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('
    window.state={fi:[{id:'FI1',number:'MBL-EXP-719124-24092026',date:'2026-09-25',type:'Advance',customer:'TRANS GRAINS FOODSTUFF TRADING L.L.C',paymentTerms:'100% ADVANCE',bank:'TTI — Transtrade International · Meezan bank limited · Joria bazar branch, Karachi, Pakistan.',currency:'USD',value:108000,allocations:[{id:'A1',contractRef:'TG/AMT/13',lotRef:'TG/AMT/13/L01',amount:108000}]},{id:'FI2',number:'LARGE-VALUE',date:'2026-09-22',type:'TG Unallocated',customer:'Customer',bank:'Bank',currency:'USD',value:980000000.12,allocations:[]}]};
    window.renderNav=window.refreshFICreditAdviceTags=window.showTgUnallocatedPayments=()=>{};
    window.openFIModal=()=>{throw new Error('Layout fixture must not open an FI creation action')};
-   window.lcRegisterRows=()=>[];window.fiUsed=f=>f.allocations.reduce((n,a)=>n+a.amount,0);
+   window.currentRole=()=>'Director';window.lcRegisterRows=()=>[];window.fiUsed=f=>f.allocations.reduce((n,a)=>n+a.amount,0);
    window.num=n=>Number(n)||0;window.money=(n,c)=>c+' '+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});window.fmt=s=>s;window.esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
    window.original=JSON.stringify(state);
   });
-  const native=fs.readFileSync('exports/app.js','utf8').split('\n').find(l=>l.startsWith('function renderFI(){'));assert(native,'Use the actual FI renderer');
-  await page.addScriptTag({content:fs.readFileSync('exports/app.js','utf8').split('\n').filter(line=>line.startsWith('const fmtHTML=')||line.startsWith('const moneyHTML=')).join('\n')+'\n'+native+'\nrenderFI();'});
+  const app=fs.readFileSync('exports/app.js','utf8');
+  const native=app.split('\n').find(l=>l.startsWith('function renderFI(){'));assert(native,'Use the actual FI renderer');
+  await page.addScriptTag({content:app.split('\n').filter(line=>line.startsWith('const fmtHTML=')||line.startsWith('const moneyHTML=')).join('\n')+'\n'+app.slice(app.indexOf('function fiDeleteAction('),app.indexOf('function openFIDelete('))+native+'\nrenderFI();'});
   const table=page.getByRole('table').first();
   for(const width of [1363,1024,390]){
    await page.setViewportSize({width,height:936});
@@ -30,6 +31,8 @@ const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('
   assert.equal(await table.locator('tbody>tr').first().locator('td').nth(6).textContent(),'USD 108,000.00');
   assert.equal(await table.locator('tbody>tr:not(.allocationRow)').nth(1).locator('td').nth(6).textContent(),'USD 980,000,000.12');
   const allocation=table.locator('.allocationRow');assert.equal(await allocation.locator('td').nth(2).getAttribute('colspan'),null,'Allocation amount occupies the same Total column');
+  assert.equal(await table.getByRole('button',{name:'Delete FI'}).first().isDisabled(),true,'Used FI deletion is disabled');
+  assert.equal(await table.getByRole('button',{name:'Delete FI'}).last().isEnabled(),true,'Unused FI deletion remains available');
   assert.equal(await page.evaluate(()=>JSON.stringify(state)===original),true,'Renderer preserves source records');assert.deepEqual(errors,[]);
   await page.close();console.log('PASS native FI register: intact/right-aligned currency values, allocation Total column, large amounts, desktop/phone contained scrolling and unchanged sources');
  }finally{await browser.close()}
