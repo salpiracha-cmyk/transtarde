@@ -1181,10 +1181,72 @@ async function refreshFICreditAdviceTags(){
   if(!response.ok||!result.ok)throw new Error(result.error||'Automatic credit advice tagging is temporarily unavailable.');
   if(view!=='fi'||sequence!==fiCreditAdviceTagSequence)return;
   document.querySelectorAll('[data-fi-advice-tag]').forEach(cell=>{const tag=result.links?.[cell.dataset.fiAdviceTag];cell.textContent=tag?.status==='Matched'?'Credit advice: '+tag.bankAdviceRef+' · '+fmt(tag.receiptDate)+(Math.abs(Number(tag.amountDifference))>.001?' · Difference '+tag.currency+' '+Number(tag.amountDifference).toFixed(2):''):tag?.status==='Ambiguous'?'Credit advice not linked: multiple possible matches':'Credit advice not linked';});
+  document.querySelectorAll('[data-fi-delete]').forEach(button=>{
+   const status=result.links?.[button.dataset.fiDelete]?.status;
+   const linked=status==='Matched'||status==='Ambiguous';
+   button.disabled=linked||button.hasAttribute('data-fi-delete-used');
+   button.title=linked?'FI has a linked or possible credit advice match':button.disabled?'FI has allocations or transfers':'';
+  });
  }catch(error){if(view==='fi'&&sequence===fiCreditAdviceTagSequence)document.querySelectorAll('[data-fi-advice-tag]').forEach(cell=>{cell.textContent=error.message||'Automatic tagging unavailable';});}
 }
 window.addEventListener('tt:shared-saved',event=>{if(event.detail?.key===STORE&&view==='fi')void refreshFICreditAdviceTags();});
-function renderFI(){renderNav();queueMicrotask(()=>{refreshFICreditAdviceTags();showTgUnallocatedPayments()});const lcs=lcRegisterRows();document.getElementById('main').innerHTML=`<div class="panel"><div class="toolbar"><div><h2>FI Register / FI Utilisation</h2><div class="metaText">Insert once, amend with history, transfer only unallocated balances, and allocate to the exact lot.</div></div><div class="spacer"></div><button class="btn soft" id="uploadLCFromFI">+ UPLOAD L/C</button><button class="btn green" id="addFI">+ FI</button></div><div class="tableWrap"><table class="table fi-register-table"><thead><tr><th>FI No. / Date</th><th>Type</th><th>Customer / TG</th><th>Payment Terms</th><th>Bank</th><th>Currency</th><th class="fi-money">Total</th><th class="fi-money">Used</th><th class="fi-money">Available</th><th>L/C No. / Date</th><th>Actions</th></tr></thead><tbody>${state.fi.map(f=>{const used=fiUsed(f);return`<tr><td><b>${esc(f.number)}</b><br>${fmtHTML(f.date)}<br><small data-fi-advice-tag="${esc(f.id)}"></small></td><td>${esc(f.type)}</td><td>${esc(f.customer)}</td><td>${esc(f.paymentTerms||'')}</td><td>${esc(f.bank)}</td><td>${esc(f.currency)}</td><td class="fi-money">${moneyHTML(f.value,f.currency)}</td><td class="fi-money">${moneyHTML(used,f.currency)}</td><td class="fi-money">${moneyHTML(num(f.value)-used,f.currency)}</td><td>${esc(f.lcNo||'')}${f.lcDate?'<br>'+fmtHTML(f.lcDate):''}</td><td><div class="rowActions"><button class="btn small green" data-fi-allocate="${esc(f.id)}" ${num(f.value)-used<=0?'disabled':''}>Allocate</button><button class="btn small soft" data-fi-edit="${esc(f.id)}">Edit</button><button class="btn small amber" data-fi-transfer="${esc(f.id)}" ${num(f.value)-used<=0?'disabled':''}>Transfer</button></div></td></tr>${(f.allocations||[]).map(a=>`<tr class="allocationRow"><td></td><td colspan="5">↳ ${esc(a.contractRef)} · ${esc(a.lotRef)}</td><td class="fi-money">${moneyHTML(a.amount,f.currency)}</td><td colspan="3"></td><td><button class="btn small red" data-fi-remove="${esc(f.id)}|${esc(a.id)}">Reverse</button></td></tr>`).join('')}`}).join('')}</tbody></table></div></div><div class="panel"><div class="toolbar"><h2>TG Payments Awaiting Reference Allocation</h2><button class="btn soft" id="refreshTgUnallocated">Refresh</button></div><p>Read-only Accounts sources. These amounts do not create or increase an FI. Record and allocate the correct bank FI separately.</p><div id="tgUnallocatedPayments" aria-live="polite"></div></div><div class="panel"><h2>L/C Register</h2><div class="tableWrap"><table class="table"><thead><tr><th>L/C No. / Date</th><th>Contract</th><th>Customer</th><th>Issuing / Advising Bank</th><th>Currency / Value</th><th>Status</th></tr></thead><tbody>${lcs.map(l=>`<tr><td><b>${esc(l.lcNo||'')}</b><br>${fmtHTML(l.date)}</td><td>${esc(l.contract||'')}</td><td>${esc(l.customer||'')}</td><td>${esc(l.bank||'')}</td><td>${esc(l.currency||'')} ${num(l.value).toLocaleString()}</td><td>${esc(l.status)}</td></tr>`).join('')||'<tr><td colspan="6">No L/C recorded.</td></tr>'}</tbody></table></div></div>`;document.getElementById('refreshTgUnallocated').onclick=showTgUnallocatedPayments;document.getElementById('addFI').onclick=openFIModal;document.getElementById('uploadLCFromFI').onclick=()=>openLCUpload();document.querySelectorAll('[data-fi-allocate]').forEach(b=>b.onclick=()=>openFIAllocation(b.dataset.fiAllocate));document.querySelectorAll('[data-fi-edit]').forEach(b=>b.onclick=()=>openFIEdit(b.dataset.fiEdit));document.querySelectorAll('[data-fi-transfer]').forEach(b=>b.onclick=()=>openFITransfer(b.dataset.fiTransfer));document.querySelectorAll('[data-fi-remove]').forEach(b=>b.onclick=()=>{const [fiId,allocationId]=b.dataset.fiRemove.split('|');removeFIAllocation(fiId,allocationId,b)})}
+function fiDeleteAction(f){
+ if(!['Super Admin','Director'].includes(currentRole()))return '';
+ const blocked=(f.allocations||[]).length||(f.transfers||[]).length;
+ return `<button class="btn small red" data-fi-delete="${esc(f.id)}" ${blocked?'disabled data-fi-delete-used title="FI has allocations or transfers"':''}>Delete FI</button>`;
+}
+function openFIDelete(id){
+ const fi=state.fi.find(row=>row.id===id);
+ if(!fi||!['Super Admin','Director'].includes(currentRole()))return;
+ const modal=openModal('Delete FI — '+fi.number,
+  `<p>Remove <b>${esc(fi.number)}</b> (${moneyHTML(fi.value,fi.currency)}) from the active FI Register? The original entry and your reason will be kept in the audit history.</p><div class="field"><label for="fiDeleteReason">Reason for deletion</label><textarea id="fiDeleteReason" required maxlength="1000"></textarea></div><p class="notice warn" data-fi-delete-error role="alert" hidden></p>`,
+  '<button class="btn" data-modal-close>Cancel</button><button class="btn red" data-fi-delete-confirm>Delete FI</button>');
+ const reason=modal.querySelector('textarea'),button=modal.querySelector('[data-fi-delete-confirm]'),errorBox=modal.querySelector('[data-fi-delete-error]');
+ const closeButtons=[...modal.querySelectorAll('[data-modal-close]')];
+ window.TT_FORM_VIEWPORT?.open(modal);
+ button.onclick=async()=>{
+  if(!reason.value.trim()){reason.setCustomValidity('Enter a reason for deleting this FI.');reason.reportValidity();return}
+  if(exportActionBusy||exportCommitBusy)return;
+  const expected=Object.fromEntries(['number','date','currency','exporter','updatedAt','value'].map(key=>[key,fi[key]]));
+  const setBusy=busy=>{
+   reason.disabled=button.disabled=busy;
+   closeButtons.forEach(control=>control.disabled=busy);
+   button.textContent=busy?'Deleting…':'Delete FI';
+  };
+  errorBox.hidden=true;
+  exportActionBusy=true;
+  setBusy(true);
+  try{
+   const response=await fetch('../api/export_fi_delete.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({id,expected,reason:reason.value.trim(),csrf:window.TT_MODULE_ACCESS?.csrf})});
+   const result=await response.json();
+   if(!response.ok||!result.ok||result.id!==id)throw new Error(result.error||'Deletion could not be confirmed. Retry the same FI or refresh the register.');
+  }catch(error){
+   errorBox.textContent=error.message||'Deletion could not be confirmed. Retry the same FI or refresh the register.';
+   errorBox.hidden=false;
+   setBusy(false);
+   exportActionBusy=false;
+   return;
+  }
+
+  let refreshNeeded=false;
+  try{
+   await window.TT_SHARED_SYNC.refresh({keys:[STORE]});
+   const committed=committedExportSnapshot();
+   if(!committed||committed.fi?.some(row=>row.id===id))throw new Error('FI register refresh pending.');
+   state=normalize(committed);
+  }catch{
+   state.fi=state.fi.filter(row=>row.id!==id);
+   refreshNeeded=true;
+  }finally{exportActionBusy=false}
+  closeModal();renderFI();
+  const status=document.createElement('p');
+  status.className='notice';status.setAttribute('role','status');
+  status.textContent=fi.number+' was deleted.'+(refreshNeeded?' Reload Exports before making another change.':'');
+  document.getElementById('main').prepend(status);
+ };
+ reason.oninput=()=>reason.setCustomValidity('');
+}
+function renderFI(){renderNav();queueMicrotask(()=>{refreshFICreditAdviceTags();showTgUnallocatedPayments()});const lcs=lcRegisterRows();document.getElementById('main').innerHTML=`<div class="panel"><div class="toolbar"><div><h2>FI Register / FI Utilisation</h2><div class="metaText">Insert once, amend with history, transfer only unallocated balances, and allocate to the exact lot.</div></div><div class="spacer"></div><button class="btn soft" id="uploadLCFromFI">+ UPLOAD L/C</button><button class="btn green" id="addFI">+ FI</button></div><div class="tableWrap"><table class="table fi-register-table"><thead><tr><th>FI No. / Date</th><th>Type</th><th>Customer / TG</th><th>Payment Terms</th><th>Bank</th><th>Currency</th><th class="fi-money">Total</th><th class="fi-money">Used</th><th class="fi-money">Available</th><th>L/C No. / Date</th><th>Actions</th></tr></thead><tbody>${state.fi.map(f=>{const used=fiUsed(f);return`<tr><td><b>${esc(f.number)}</b><br>${fmtHTML(f.date)}<br><small data-fi-advice-tag="${esc(f.id)}"></small></td><td>${esc(f.type)}</td><td>${esc(f.customer)}</td><td>${esc(f.paymentTerms||'')}</td><td>${esc(f.bank)}</td><td>${esc(f.currency)}</td><td class="fi-money">${moneyHTML(f.value,f.currency)}</td><td class="fi-money">${moneyHTML(used,f.currency)}</td><td class="fi-money">${moneyHTML(num(f.value)-used,f.currency)}</td><td>${esc(f.lcNo||'')}${f.lcDate?'<br>'+fmtHTML(f.lcDate):''}</td><td><div class="rowActions"><button class="btn small green" data-fi-allocate="${esc(f.id)}" ${num(f.value)-used<=0?'disabled':''}>Allocate</button><button class="btn small soft" data-fi-edit="${esc(f.id)}">Edit</button><button class="btn small amber" data-fi-transfer="${esc(f.id)}" ${num(f.value)-used<=0?'disabled':''}>Transfer</button>${fiDeleteAction(f)}</div></td></tr>${(f.allocations||[]).map(a=>`<tr class="allocationRow"><td></td><td colspan="5">↳ ${esc(a.contractRef)} · ${esc(a.lotRef)}</td><td class="fi-money">${moneyHTML(a.amount,f.currency)}</td><td colspan="3"></td><td><button class="btn small red" data-fi-remove="${esc(f.id)}|${esc(a.id)}">Reverse</button></td></tr>`).join('')}`}).join('')}</tbody></table></div></div><div class="panel"><div class="toolbar"><h2>TG Payments Awaiting Reference Allocation</h2><button class="btn soft" id="refreshTgUnallocated">Refresh</button></div><p>Read-only Accounts sources. These amounts do not create or increase an FI. Record and allocate the correct bank FI separately.</p><div id="tgUnallocatedPayments" aria-live="polite"></div></div><div class="panel"><h2>L/C Register</h2><div class="tableWrap"><table class="table"><thead><tr><th>L/C No. / Date</th><th>Contract</th><th>Customer</th><th>Issuing / Advising Bank</th><th>Currency / Value</th><th>Status</th></tr></thead><tbody>${lcs.map(l=>`<tr><td><b>${esc(l.lcNo||'')}</b><br>${fmtHTML(l.date)}</td><td>${esc(l.contract||'')}</td><td>${esc(l.customer||'')}</td><td>${esc(l.bank||'')}</td><td>${esc(l.currency||'')} ${num(l.value).toLocaleString()}</td><td>${esc(l.status)}</td></tr>`).join('')||'<tr><td colspan="6">No L/C recorded.</td></tr>'}</tbody></table></div></div>`;document.getElementById('refreshTgUnallocated').onclick=showTgUnallocatedPayments;document.getElementById('addFI').onclick=openFIModal;document.getElementById('uploadLCFromFI').onclick=()=>openLCUpload();document.querySelectorAll('[data-fi-allocate]').forEach(b=>b.onclick=()=>openFIAllocation(b.dataset.fiAllocate));document.querySelectorAll('[data-fi-delete]').forEach(b=>b.onclick=()=>openFIDelete(b.dataset.fiDelete));document.querySelectorAll('[data-fi-edit]').forEach(b=>b.onclick=()=>openFIEdit(b.dataset.fiEdit));document.querySelectorAll('[data-fi-transfer]').forEach(b=>b.onclick=()=>openFITransfer(b.dataset.fiTransfer));document.querySelectorAll('[data-fi-remove]').forEach(b=>b.onclick=()=>{const [fiId,allocationId]=b.dataset.fiRemove.split('|');removeFIAllocation(fiId,allocationId,b)})}
 
 // Clean V2: contract-centred preparation, separate lot records, and approved interface.
 const PROCESS_TILES=[['contract','📄','Sales Contract'],['bags','▧','Bag Order'],['production','🏭','Production Instructions'],['loading','🚚','Loading Instructions']];

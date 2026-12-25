@@ -134,6 +134,8 @@ function ep_customer_master_projection(array $old,array $next): array {
 function operations_validate_export_permissions(array $user,string $module,string $oldJson,string $incomingJson): void {
     $old=$oldJson===''?[]:json_decode($oldJson,true,512,JSON_THROW_ON_ERROR);$next=json_decode($incomingJson,true,512,JSON_THROW_ON_ERROR);
     if(!is_array($old)||!is_array($next))throw new DomainException('Export records must be an object.');
+    if (array_key_exists('deletedFi', $next)) throw new DomainException('FI deletion history cannot be changed.');
+    unset($old['deletedFi']);
     $outsidePrior=ep_index((array)($old['shipments']??[]));
     $outsideLots=[];
     $outsideBooks=null;

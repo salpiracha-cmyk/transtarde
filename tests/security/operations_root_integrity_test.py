@@ -15,7 +15,8 @@ with tempfile.TemporaryDirectory(prefix='tti-root-integrity-') as directory:
     private.mkdir()
     harness = root / 'request.php'
     harness.write_text(r'''<?php
-$cfg=json_decode($argv[2],true);$_SERVER['REQUEST_URI']='/api/operations.mysql.php';
+$cfg=json_decode($argv[2],true);$endpoint=($cfg['endpoint']??'')==='delete-fi'?'export_fi_delete.php':'operations.mysql.php';
+$_SERVER['REQUEST_URI']='/api/'.$endpoint;
 $_SERVER['REQUEST_METHOD']=$cfg['method']??'POST';$_SERVER['REMOTE_ADDR']='192.0.2.40';
 session_name('TRANSTRADE_SESSION');session_id('root-integrity-fixture');session_start();
 $_SESSION=['user_id'=>1,'auth_version'=>1,'last_activity_at'=>time(),'csrf'=>'fixture'];session_write_close();
@@ -27,7 +28,7 @@ class FixtureCashInput{public $context;private $offset=0;
  function stream_stat(){return [];}}
 stream_wrapper_unregister('php');stream_wrapper_register('php',FixtureCashInput::class);
 register_shutdown_function(static function(){file_put_contents($GLOBALS['statusFile'],(string)(http_response_code()?:200));});
-require $argv[1].'/api/operations.mysql.php';
+require $argv[1].'/api/'.$endpoint;
 ''')
     env = dict(os.environ)
     if not MYSQL:
@@ -68,8 +69,10 @@ if($argv[1]==='seed'){
     def read_root():
         rows=json.loads(stored())
         return json.loads(next(r['payload'] for r in rows if r['storage_key']==key)) if MYSQL else json.loads(rows['values'][key])
-    def write(module, rows):
-        payload={'csrf':'fixture','sourceModule':module,'key':key,'value':json.dumps(rows),'baseVersion':1}
+    def write(module, rows, version=1):
+        payload={'csrf':'fixture','sourceModule':module,'key':key,'value':json.dumps(rows),'baseVersion':version}
+        return request(payload)
+    def request(payload):
         status_file=root/'status.txt'
         result=subprocess.run(['php','-d',f'session.save_path={root}',str(harness),str(app),json.dumps(payload),str(status_file)],env=env,text=True,capture_output=True)
         assert result.returncode==0,result.stdout+result.stderr
@@ -134,5 +137,46 @@ if($argv[1]==='seed'){
     seed('Mill');candidate=client_root()
     candidate.setdefault('alerts',[]).append({'id':'CLIENT-ID','area':'MILL ACTUALS','kind':'Mill Conflict','contractRef':'OTHER','message':'Unknown contract'})
     before=stored();assert write('Mill',candidate)[0]==403;assert stored()==before
+    fi = {'id':'FI1','number':'FI-001','exporter':'TTI','customer':'TG','currency':'USD',
+          'value':12000,'date':'2026-12-01','allocations':[]}
+    used_fi = dict(fi,id='FI2',number='FI-002',allocations=[{'id':'ALLOC1','amount':500}])
+    linked_fi = dict(fi,id='FI3',number='FI-003')
+    accounts_fi = dict(fi,id='FI5',number='FI-005')
+    canonical['fi'] = [fi,used_fi,linked_fi,accounts_fi]
+    books_file = private/'accounts.json'
+    books_file.write_text(json.dumps({'exportCandidates':{'C1':{'entity':'TTI','meta':{'fiRefs':['FI-005']}}}}))
+    books_before = books_file.read_bytes()
+    (private/'receipt-history-invoice-references.json').write_text(json.dumps([{'entity':'TTI','fiNumber':'FI-003'}]))
+    def delete_fi(row=fi, reason='Duplicate data entry', expected=None):
+        return request({'endpoint':'delete-fi','csrf':'fixture','id':row['id'],'reason':reason,
+                        'expected':expected if expected is not None else row})
+    seed('Exports', 'Staff')
+    before=stored()
+    assert delete_fi()[0]==403 and stored()==before
+    for role in ['Director','Super Admin']:
+        seed('Exports',role)
+        before=stored()
+        for status,response in [delete_fi(used_fi),delete_fi(linked_fi),delete_fi(accounts_fi),delete_fi(reason=' '),
+                                delete_fi(expected=dict(fi,value=9000))]:
+            assert status==409,(status,response)
+        assert stored()==before
+        assert delete_fi()==(200,{'ok':True,'id':'FI1'})
+        saved=read_root()
+        assert saved['fi']==[used_fi,linked_fi,accounts_fi] and saved['deletedFi']['FI1']['original']==fi
+        assert saved['audits'][0]['user']=='Actual Operator' and saved['audits'][0]['detail']=='FI-001 · Duplicate data entry'
+        assert saved['shipments']==canonical['shipments'] and saved['accountsReceipts']==canonical['accountsReceipts']
+        before=stored()
+        assert delete_fi()[0]==200 and stored()==before
+        visible=client_root()
+        assert 'deletedFi' not in visible
+        resurrected=dict(visible,fi=canonical['fi'])
+        assert write('Exports',resurrected,2)[0]==403 and stored()==before
+        forged=dict(visible,deletedFi={})
+        assert write('Exports',forged,2)[0]==403 and stored()==before
+        candidate=dict(visible,fi=[*visible['fi'],dict(fi,id='FI4')])
+        status,response=write('Exports',candidate,2)
+        assert status==200,response
+        assert read_root()['deletedFi']==saved['deletedFi'] and read_root()['fi'][-1]['id']=='FI4'
+        assert books_file.read_bytes()==books_before
     if MYSQL: subprocess.run(['php',str(sql_script),'cleanup'],env=env,check=True,capture_output=True)
     print('PASS root integrity ('+('MySQL' if MYSQL else 'file')+'): receipt/audit/alert forgeries denied without writes; real Mill facts produce server events; deletion marker and canonical history preserved; Director/SA and Milling alias retained')

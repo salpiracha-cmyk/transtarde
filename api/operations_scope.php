@@ -310,6 +310,7 @@ function os_bootstrap_masters(array $u): array {
     return $out;
 }
 function os_root_projection(array $u,array $root): ?array {
+    unset($root['deletedFi']);
     if(os_owner($u))return $root;
     $exports=os_any($u,'Exports',['home','active','contracts','contract','bags','production','loading','fi','customs','bl','commercial','coo','certs','cover','tg','lcdraft','print','history','cancelled']);
     $mill=os_any($u,'Mill',['instructions','newbags','production','export','reports']);

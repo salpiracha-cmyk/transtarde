@@ -2,7 +2,7 @@ const fs=require('fs');
 const assert=require('assert');
 const {JSDOM,VirtualConsole}=require('jsdom');
 let app=fs.readFileSync(__dirname+'/../../exports/app.js','utf8');
-app=app.replace('mount();',`window.__DOM_AUDIT__={openFI:openFIModal,state,makeShipment,makeLotRecord,render,openShipment,openContract,openFIAllocation,persistContractStepDraft,saveContract,commercialPaymentLabel,contractPaymentSectionText,getState:()=>state,setContractDraft:value=>contractDraft=value,getContractDraft:()=>contractDraft,setContractStep:value=>contractStep=value,showHome:()=>{contractDraft=null;view='home';render()},contractSpecRows,defaultDocsFor,millLocations,registerMillLocation,millActualsIssues};mount();`);
+app=app.replace('mount();',`window.__DOM_AUDIT__={openFI:openFIModal,showFIRegister:()=>{view='fi';renderFI()},state,makeShipment,makeLotRecord,render,openShipment,openContract,openFIAllocation,persistContractStepDraft,saveContract,commercialPaymentLabel,contractPaymentSectionText,getState:()=>state,setContractDraft:value=>contractDraft=value,getContractDraft:()=>contractDraft,setContractStep:value=>contractStep=value,showHome:()=>{contractDraft=null;view='home';render()},contractSpecRows,defaultDocsFor,millLocations,registerMillLocation,millActualsIssues};mount();`);
 const css=fs.readFileSync(__dirname+'/../../exports/app.css','utf8');
 const html=`<!doctype html><html><head><style>${css}</style></head><body><div id="app"></div><div id="printRoot"></div></body></html>`;
 const errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));vc.on('error',e=>errors.push(String(e)));
@@ -62,6 +62,25 @@ fiType.value='L/C';fiType.dispatchEvent(new w.Event('change',{bubbles:true}));
 assert.equal(lcNo.value,'LC-RETAINED');assert.equal(lcDate.value,'2026-09-20','Switching type preserves entered L/C details');
 d.querySelector('[data-modal-close]').click();assert.equal(JSON.stringify(t.state.fi),beforeFI,'Inspection and Cancel must not save any FI');
 console.log('PASS actual FI form conditional fields, retained L/C facts, TG customer context and cancel without records');
+
+const originalRole=w.TT_MODULE_ACCESS.role;
+const deletableFI={id:'FI-DELETE-DOM',number:'FI-DELETE',date:'2026-12-01',currency:'USD',value:12000,allocations:[]};
+t.state.fi.push(deletableFI,{...deletableFI,id:'FI-USED-DOM',allocations:[{id:'ALLOCATION',amount:1000}]});
+w.TT_MODULE_ACCESS.role='Exports';t.showFIRegister();
+assert.equal(d.querySelectorAll('[data-fi-delete]').length,0,'Exports staff cannot see FI deletion');
+for(const role of ['Director','Super Admin']){
+ w.TT_MODULE_ACCESS.role=role;t.showFIRegister();
+ assert.equal(d.querySelector('[data-fi-delete="FI-USED-DOM"]').disabled,true);
+ d.querySelector('[data-fi-delete="FI-DELETE-DOM"]').click();
+ assert.match(d.querySelector('.modalBody').textContent,/FI-DELETE.*USD.*12,000/);
+ d.querySelector('[data-fi-delete-confirm]').click();
+ assert.ok(d.querySelector('#fiDeleteReason').validationMessage,'Reason is required before deleting');
+ d.querySelector('[data-modal-close]').click();
+ assert.ok(t.state.fi.includes(deletableFI),'Cancel keeps the saved FI');
+}
+t.state.fi.splice(-2);w.TT_MODULE_ACCESS.role=originalRole;t.showHome();
+console.log('PASS FI Register deletion visibility, eligibility, reason and cancel');
+
 
 const customer={id:'DOM-C',name:'DOM Buyer',code:'DOM',address:'Dubai',packingDefault:'KG',nextSeq:1};
 t.state.customers.push(customer);

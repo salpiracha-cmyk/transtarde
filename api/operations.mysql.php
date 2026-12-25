@@ -749,6 +749,23 @@ function operations_merge_export(string $currentJson, string $incomingJson, stri
     // client's older partial copy. Incoming rows still replace matching IDs;
     // explicit shipment tombstones are applied below.
     $merged = $incoming;
+    $deletedFi = (array)($current['deletedFi'] ?? []);
+    if ($deletedFi) {
+        foreach ((array)($incoming['fi'] ?? []) as $fi) {
+            if (isset($deletedFi[$fi['id'] ?? ''])) throw new DomainException('This FI was deleted. Refresh the register before saving.');
+            foreach (($fi['transfers'] ?? []) as $transfer) {
+                if (isset($deletedFi[$transfer['fromId'] ?? '']) || isset($deletedFi[$transfer['toId'] ?? ''])) {
+                    throw new DomainException('A transfer references a deleted FI. Refresh the register before saving.');
+                }
+            }
+        }
+        foreach ((array)($incoming['shipments'] ?? []) as $shipment) {
+            foreach (($shipment['customs']['fiAllocations'] ?? []) as $reference) {
+                if (isset($deletedFi[$reference['fiId'] ?? ''])) throw new DomainException('A Customs allocation references a deleted FI. Refresh the register before saving.');
+            }
+        }
+        $merged['deletedFi'] = $deletedFi;
+    }
     $merged['customers'] = operations_union_rows((array)($current['customers'] ?? []), (array)($incoming['customers'] ?? []), ['id', 'code', 'name']);
     $merged['suppliers'] = operations_union_rows((array)($current['suppliers'] ?? []), (array)($incoming['suppliers'] ?? []), ['id', 'code', 'name']);
     $merged['contracts'] = operations_union_rows((array)($current['contracts'] ?? []), (array)($incoming['contracts'] ?? []), ['id', 'ref']);
