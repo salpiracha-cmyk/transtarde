@@ -1015,6 +1015,7 @@ function tt_api_entity_policy(string $path): array {
     if(in_array($endpoint,['assets_registry.php','group_management.php','directors_cost_defaults.php','business_reports.php'],true))return['required'=>false,'fixed'=>''];
     // Read-only aggregate; the endpoint filters each approval by company authority.
     if($endpoint==='director_approvals.php')return['required'=>false,'fixed'=>''];
+    if($endpoint==='export_fi_delete.php')return['required'=>false,'fixed'=>'']; // The endpoint checks the saved FI company.
     if(in_array($endpoint,$entityIndependent,true))return['required'=>false,'fixed'=>''];
     if(str_starts_with($endpoint,'tg_'))return['required'=>true,'fixed'=>'TG'];
     return['required'=>true,'fixed'=>''];
@@ -1047,6 +1048,7 @@ function tt_user_can_director_approve(array $user): bool {
 
 /** Route ownership is server-defined; company grants never substitute for an icon. */
 function tt_api_write_grants(string $endpoint,array $body): ?array {
+    if($endpoint==='export_fi_delete.php')return [['Exports','fi','Delete']];
     if($endpoint==='mill_record_delete.php')return [['Mill',['tt30queue'=>'queue','tt30prod'=>'production','tt33bagreceipts'=>'newbags','tt35localsales'=>'local','tt35exportersale'=>'local'][$body['collection']??'']??'none','Edit']];
     if($endpoint==='mill_cash_ledger.php')return [['Mill','petty',($body['action']??'')==='delete'?'Edit':'Create']];
     if($endpoint==='arrival_recovery.php')return [['Mill','queue','View']];
