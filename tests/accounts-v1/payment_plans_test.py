@@ -318,7 +318,7 @@ require $argv[1];
                 'chequeDate':'2026-10-21','amount':paid,'bankAccountId':'TTI-B'}
         body={'action':'post','planId':plan['id'],'group':'Shams Broker','version':plan['version'],'date':'2026-10-22',
               'rowKeys':selected_rows,'selectedOutstanding':300,'applyPaymentDifferenceAsDiscount':False,
-              'sources':[source],'requestKey':'fellow-exporter-payment-'+method}
+              'sources':[source],'requestKey':'fellow-exporter-payment-'+method.replace('_','-')}
         before=books.read_bytes()
         call({**body,'sources':[{**source,'fellowReceivableId':'invalid'}]},409)
         call({**body,'sources':[{**source,'amount':301}]},409)
@@ -335,6 +335,7 @@ require $argv[1];
         assert credit['credit']==paid and credit['counterparty']==deal['party']
         assert credit['exporterDealId']==deal['id'] and credit['invoiceRef']=='EMROOZ-1'
         assert credit['thirdPartyReference']=='HKM-REFERENCE'
+        assert credit['thirdPartyDate']==('2026-10-21' if method=='CHEQUE' else '2026-10-22')
         assert set(r['truck'] for r in result['settlement']['allocations'])=={'SHAMS-101','SHAMS-102'}
         assert result['settlement']['discountAmount']==0
         saved=books.read_bytes();assert call(body)['result']==result and books.read_bytes()==saved

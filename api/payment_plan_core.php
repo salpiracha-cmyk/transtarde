@@ -137,12 +137,15 @@ function pl_post(array &$s,array $u,array &$plan,array $b):array{
    $label=implode(' · ',array_filter([$receivable['payer'],$receivable['brand'],$receivable['agreement'],$receivable['invoice']!==$receivable['agreement']?$receivable['invoice']:'']));
    $source=array_intersect_key($source,array_flip(['type','relationship','fellowReceivableId','method','reference','chequeDate','bankPaymentDate']));
    $source+=['payer'=>$receivable['payer'],'payerAccount'=>$credit,'brand'=>$receivable['brand'],'agreement'=>$receivable['agreement'],'invoice'=>$receivable['invoice']];
-   if($method==='CHEQUE')$source['chequeDate']=ss_date((string)(($source['chequeDate']??'')?:$date));
-   if($method==='ONLINE_BANKING')$source['bankPaymentDate']=ss_date((string)(($source['bankPaymentDate']??'')?:$date));
+   $instrumentDate=$date;
+   $dateField=['CHEQUE'=>'chequeDate','ONLINE_BANKING'=>'bankPaymentDate'][$method]??null;
+   if($dateField!==null)$instrumentDate=ss_date((string)(($source[$dateField]??'')?:$date));
+   unset($source['chequeDate'],$source['bankPaymentDate']);
+   if($dateField!==null)$source[$dateField]=$instrumentDate;
    $extra=['counterparty'=>$receivable['payer'],'subledger'=>$receivable['payer'],'partyId'=>$receivable['partyId'],
            'exporterDealId'=>$receivable['dealId'],'fellowReceivableInvoice'=>$receivable['invoice'],
            'invoiceRef'=>$receivable['invoice'],'agreementReference'=>$receivable['agreement'],'brand'=>$receivable['brand'],
-           'payerRelationship'=>'FELLOW_EXPORTER_RECEIVABLE','thirdPartyReference'=>$reference,'thirdPartyMethod'=>$method,'thirdPartyDate'=>$source['chequeDate']??$source['bankPaymentDate']??$date];
+           'payerRelationship'=>'FELLOW_EXPORTER_RECEIVABLE','thirdPartyReference'=>$reference,'thirdPartyMethod'=>$method,'thirdPartyDate'=>$instrumentDate];
   }
   elseif($type==='THIRD_PARTY'){$method=(string)($source['method']??'DIRECT');if(!in_array($method,['DIRECT','CHEQUE','ONLINE_BANKING'],true)||($method==='CHEQUE'&&$reference===''))throw new DomainException('Select direct payment, online banking, or enter the third-party cheque reference.');$payer=trim((string)($source['payer']??''));$rel=(string)($source['relationship']??'');if($payer===''||!in_array($rel,['CUSTOMER_RECEIVABLE','CUSTOMER_ADVANCE','OTHER_THIRD_PARTY','FAMILY_STAFF'],true))throw new DomainException('Enter the third-party payer and relationship.');$credit=ss_advance_credit_account($rel,$payer);
    if(($source['payerAccount']??'')==='AUTO'){$matches=array_values(array_filter(pl_payer_accounts($s,$e,$date),static fn($r)=>pl_payer_key($r['name'])===pl_payer_key($payer)));$net=array_sum(array_column($matches,'balance'));$pk='PAYER|'.pl_payer_key($payer);$reserved[$pk]=round(($reserved[$pk]??0)+$amount,2);if($rel!=='CUSTOMER_RECEIVABLE'||!$matches||$reserved[$pk]>$net+.005)throw new DomainException('The payment exceeds this payer total receivable on the payment date. Available PKR '.number_format(max(0,$net),2).'.');$left=$amount;foreach($matches as $r){$ak=$r['id'];$available=max(0,$r['balance']-($reserved[$ak]??0));$use=min($available,$left);if($use>.005){$payerAlloc[]=['account'=>$r['account'],'amount'=>$use];$reserved[$ak]=round(($reserved[$ak]??0)+$use,2);$left=round($left-$use,2);}if($left<=.005)break;}if($left>.005)throw new DomainException('Payer receivable was already used by another source in this payment.');$payer=$matches[0]['name'];$credit=$matches[0]['account'];}
