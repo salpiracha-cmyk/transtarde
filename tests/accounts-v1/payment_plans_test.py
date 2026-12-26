@@ -293,4 +293,61 @@ require $argv[1];
     advance=next(v for v in saved['supplierSettlements'].values() if v.get('advanceId')=='ADV')
     assert advance['allocations'][0]['billId']=='A' and result['allocations'][0]['billId']=='B'
 
+    # One rice payment credits the exact fellow-exporter bill and settles the selected Shams trucks.
+    fellow=json.loads(json.dumps(base_store))
+    fellow['commodityBills']={'S1':bill('S1','Shams Broker','',100,'2026-09-05','SHAMS-101'),
+                              'S2':bill('S2','Shams Broker','',200,'2026-09-06','SHAMS-102'),
+                              'S3':bill('S3','Shams Broker','',300,'2026-09-07','SHAMS-103')}
+    deal={'id':'HKM-EMROOZ','entity':'TTI','currency':'PKR','direction':'SALE','arrangement':'EX_MILL',
+          'party':'Haji Khushi Mills','partyId':'HKM','brand':'Emrooz','reference':'HKM-EMROOZ-01','status':'Active'}
+    fellow['exporterDeals']={deal['id']:deal}
+    fellow['journals']['EMROOZ-SALE']={'id':'EMROOZ-SALE','entity':'TTI','date':'2026-09-01','status':'Posted',
+        'sourceType':'FELLOW_EXPORTER_SETTLEMENT','lines':[
+            {'account':'1230','counterparty':deal['party'],'exporterDealId':deal['id'],'invoiceRef':'EMROOZ-1','debit':300,'credit':0},
+            {'account':'1230','counterparty':deal['party'],'exporterDealId':deal['id'],'invoiceRef':'EMROOZ-2','debit':400,'credit':0},
+            {'account':'4200','debit':0,'credit':700}]}
+    for method,paid,remaining in [('CHEQUE',300,0),('ONLINE_BANKING',250,50)]:
+        seed(fellow)
+        selected_rows=[r['rowKey'] for r in read()['tableRows'] if r['billId'] in ['S1','S2']]
+        sources={r['invoice']:r for r in read()['fellowReceivables']}
+        assert sources['EMROOZ-1']['brand']=='Emrooz' and sources['EMROOZ-2']['available']==400
+        plan=call({'action':'create','mode':'PARTY','bankIds':[],'rowKeys':selected_rows,
+                   'date':'2026-10-22','tablePlanning':True,'throughDate':'2026-09-06'})['result']['plan']
+        source={'type':'THIRD_PARTY','relationship':'FELLOW_EXPORTER_RECEIVABLE','payer':'Edited browser name',
+                'fellowReceivableId':sources['EMROOZ-1']['id'],'method':method,'reference':'HKM-REFERENCE',
+                'chequeDate':'2026-10-21','amount':paid,'bankAccountId':'TTI-B'}
+        body={'action':'post','planId':plan['id'],'group':'Shams Broker','version':plan['version'],'date':'2026-10-22',
+              'rowKeys':selected_rows,'selectedOutstanding':300,'applyPaymentDifferenceAsDiscount':False,
+              'sources':[source],'requestKey':'fellow-exporter-payment-'+method}
+        before=books.read_bytes()
+        call({**body,'sources':[{**source,'fellowReceivableId':'invalid'}]},409)
+        call({**body,'sources':[{**source,'amount':301}]},409)
+        call({**body,'sources':[{**source,'amount':301,'fellowReceivableId':sources['EMROOZ-2']['id']}]},409)
+        assert books.read_bytes()==before
+        preview=call({**body,'action':'preview_payment'})['preview']
+        assert preview['totalCredit']==paid and books.read_bytes()==before
+        result=call(body)['result']
+        snapshot=json.loads(books.read_text()); journal=snapshot['journals'][result['settlement']['journalId']]
+        assert len(snapshot['journals'])==len(fellow['journals'])+1
+        assert not any(l['account'] in ['1110','1120','2180'] for l in journal['lines'])
+        assert journal['meta']['receiptKind']=='FELLOW_EXPORTER'
+        credit=next(l for l in journal['lines'] if l['account']=='1230')
+        assert credit['credit']==paid and credit['counterparty']==deal['party']
+        assert credit['exporterDealId']==deal['id'] and credit['invoiceRef']=='EMROOZ-1'
+        assert credit['thirdPartyReference']=='HKM-REFERENCE'
+        assert set(r['truck'] for r in result['settlement']['allocations'])=={'SHAMS-101','SHAMS-102'}
+        assert result['settlement']['discountAmount']==0
+        saved=books.read_bytes();assert call(body)['result']==result and books.read_bytes()==saved
+        projected=read()
+        balances={r['invoice']:r['available'] for r in projected['fellowReceivables']}
+        assert balances.get('EMROOZ-1',0)==remaining and balances['EMROOZ-2']==400
+        trucks={r['billId']:r['outstanding'] for r in projected['tableRows']}
+        assert trucks.get('S1',0)==0 and trucks.get('S2',0)==remaining and trucks['S3']==300
+        call({'action':'correct','planId':plan['id'],'group':'Shams Broker','version':result['plan']['version'],
+              'date':'2026-10-22','reason':'Fixture correction'})
+        restored=read()
+        assert {r['invoice']:r['available'] for r in restored['fellowReceivables']}=={'EMROOZ-1':300,'EMROOZ-2':400}
+        assert {r['billId']:r['outstanding'] for r in restored['tableRows']}=={'S1':100,'S2':200,'S3':300}
+    print('PASS HKM Emrooz and Shams settle with one linked voucher, exact invoice, untouched bank, replay and reversal')
+
 print('Payment plans: bank scope, personal banks, grouping, source splits, replay, correction, oldest JV allocations, advances, denied access and independent brokerage passed.')
