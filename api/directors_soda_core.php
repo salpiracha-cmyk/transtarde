@@ -49,8 +49,33 @@ function dt_local_working(array $s,array $d,string $date,array $nativeSales):arr
     if($bags>$gross+.005)$warnings[]='Bags deduction exceeds the loaded sale value.';
     $yield=$d['recoveryPct']??null;
     $result=['ownDispatch'=>$native,'ownStockCost'=>$own,'costPending'=>$own['totalPKR']===null,'profitPKR'=>$own['totalPKR']===null?null:round($gross-$bags-$own['totalPKR'],2),'rows'=>$rows,'loadedMT'=>$loaded,'remainingMT'=>$remaining,'grossPKR'=>round($gross,2),'bagsDeductionPKR'=>round($bags,2),'settlementPKR'=>round($gross-$bags,2),'unloadedForecastPKR'=>round($remaining*($d['price']-1000*($d['bagRatePKRPerKg']??0)),2),'rawRequiredBeforeStockMT'=>$yield?round($remaining/($yield/100),6):null,'warnings'=>array_values(array_unique($warnings)),'direction'=>'RECEIVABLE'];
-    $result['billingFinal']=$reviewed&&!empty($d['settlementPosts'])&&!dt_settlement_deltas($s,$d,$result);
+    $posted=0.;foreach((array)($d['settlementPosts']??[]) as $p){$j=$s['journals'][$p['postId']]??[];if(($j['status']??'')==='Posted'&&empty($j['reversedByPostId'])&&($p['date']??'')<=$date)$posted+=(float)$p['amountPKR'];}
+    $result['recognizedReceivablePKR']=round($posted,2);$result['unrecognizedDispatchPKR']=round($result['settlementPKR']-$posted,2);
+    $result['billingFinal']=$reviewed&&!empty($d['settlementPosts'])&&abs($result['unrecognizedDispatchPKR'])<.005&&!dt_settlement_deltas($s,$d,$result);
     return $result;
+}
+/** Recognize only committed delivered rice; advance receipts remain credits.
+ * An existing truck identity/weight cannot be revised by automatic recognition.
+ * Final reviewed amendments retain the normal settlement route. */
+function dt_recognize_local_dispatch(array &$s,array &$d,array $nativeSales,array $u,string $date,string $exceptionNote=''):array {
+    if(($d['direction']??'')!=='SALE'||($d['arrangement']??'')!=='EX_MILL'||($d['currency']??'')!=='PKR'||($d['status']??'')==='Deleted')throw new DomainException('Select an active PKR Ex-Mill sale.');
+    if($date<$d['date'])throw new DomainException('Posting date precedes this agreement.');
+    foreach(array_merge((array)($d['settlementPosts']??[]),(array)($d['payments']??[])) as $p)if(($p['date']??'')>$date)throw new DomainException('A later financial entry exists. Use a current adjustment.');
+    $w=dt_local_working($s,$d,$date,$nativeSales);
+    dt_assert_sale_source($s,$d,$w['ownDispatch'],(float)$w['loadedMT']);
+    if($w['bagsDeductionPKR']<0||$w['bagsDeductionPKR']>$w['grossPKR']+.005||$w['grossPKR']<=0||$w['settlementPKR']<=0)throw new DomainException('Review the agreed rice rate and bags deduction before recognition.');
+    $active=[];foreach((array)($d['settlementPosts']??[]) as $p){$j=$s['journals'][$p['postId']]??[];if(($j['status']??'')==='Posted'&&empty($j['reversedByPostId']))$active[]=$p;}
+    if($active){
+        $last=end($active);$current=array_column($w['ownDispatch']['loads'],null,'id');
+        // History stores the underlying Mill loading IDs and commercial weights.
+        foreach((array)($last['working']['rows']??[]) as $r){
+            $load=$current[$r['loadingId']]??null;
+            if(!$load||abs((float)$load['quantityMT']-(float)$r['quantityMT'])>.000001||$load['ref']!==$r['invoice'])throw new DomainException('A previously posted dispatch changed; use the reviewed final amendment workflow.');
+        }
+    }
+    if(abs($w['unrecognizedDispatchPKR'])<.005&&!dt_settlement_deltas($s,$d,$w))return ['alreadyPosted'=>true,'amountPKR'=>0.];
+    if($w['unrecognizedDispatchPKR']<=0)throw new DomainException('Use the reviewed final amendment workflow for a reduction or correction.');
+    return dt_post_settlement($s,$d,$w,$u,$date,$exceptionNote,true);
 }
 /** Receipt before delivery is a credit in this customer's control, never sales income. */
 function dt_advance(array &$s,array &$d,array $b,array $u,string $date):array {

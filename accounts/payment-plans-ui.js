@@ -109,7 +109,7 @@ function fellowPayerOptions(source){
  if(screen.mode==='BROKER'||screen.stage==='on-account')return '';
  const rows=cache.fellowReceivables||[];
  const options=rows.map(f=>{
-  const name=[f.payer,f.brand,f.agreement,f.invoice===f.agreement?'':f.invoice].filter(Boolean).join(' · ');
+  const name=[f.payer,f.brand,f.agreement,f.isAgreementLevel?'All dispatches — SODA balance':(f.invoice===f.agreement?'':f.invoice)].filter(Boolean).join(' · ');
   return `<option value="FELLOW|${esc(f.id)}" data-fellow="${esc(f.id)}" data-name="${esc(f.payer)}" data-account="1230" data-balance="${esc(f.available)}" data-relationship="FELLOW_EXPORTER_RECEIVABLE" ${source.fellowReceivableId===f.id?'selected':''}>${esc(name)} · PKR ${money(f.available)}</option>`;
  });
  if(source.fellowReceivableId&&!rows.some(f=>f.id===source.fellowReceivableId)){

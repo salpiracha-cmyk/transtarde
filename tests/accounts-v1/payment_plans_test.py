@@ -347,7 +347,7 @@ require $argv[1];
         call({'action':'correct','planId':plan['id'],'group':'Shams Broker','version':result['plan']['version'],
               'date':'2026-10-22','reason':'Fixture correction'})
         restored=read()
-        assert {r['invoice']:r['available'] for r in restored['fellowReceivables']}=={'EMROOZ-1':300,'EMROOZ-2':400}
+        assert {r['invoice']:r['available'] for r in restored['fellowReceivables']}=={'EMROOZ-1':300,'EMROOZ-2':400,'':700}
         assert {r['billId']:r['outstanding'] for r in restored['tableRows']}=={'S1':100,'S2':200,'S3':300}
     print('PASS HKM Emrooz and Shams settle with one linked voucher, exact invoice, untouched bank, replay and reversal')
 
