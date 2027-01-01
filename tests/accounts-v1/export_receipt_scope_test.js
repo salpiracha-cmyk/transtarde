@@ -8,11 +8,13 @@ console.log('Exports receipt scope: customer/TG Pack/other-lot separation, rever
 
 const receiptUI=fs.readFileSync('accounts/export-receipts-ui.js','utf8');
 const rowStart=receiptUI.indexOf('  function sourceRows()'),rowEnd=receiptUI.indexOf('  function payers()',rowStart);
-const scope={data:{sources:{invoices:[{id:'POSTED',recognized:true,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:800,contractRef:'C2',reference:'CI2',customer:'Test Buyer',currency:'USD'},{id:'DRAFT',recognized:false,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:300}],pendingCustomerInvoices:[{candidateId:'PENDING',contractRef:'C1',reference:'CI1',label:'Test Buyer',currency:'USD',amount:1000}],contracts:[{id:'C1',seller:'TTI',customer:'Test Buyer',currency:'USD',outstandingAdvance:0,expectedAdvance:200},{id:'C3',seller:'TTI',customer:'Test Buyer',currency:'USD',ref:'C3',outstandingAdvance:50}]},receipts:[]},currency:'USD',entity:()=> 'TTI',amendmentOf:''};
+const scope={data:{sources:{invoices:[{id:'POSTED',recognized:true,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:800,contractRef:'C2',reference:'CI2',customer:'Test Buyer',currency:'USD'},{id:'DRAFT',recognized:false,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:300}],pendingCustomerInvoices:[{candidateId:'PENDING',deferredValuation:true,contractRef:'C1',reference:'CI1',label:'Test Buyer',currency:'USD',amount:1000}],contracts:[{id:'C1',seller:'TTI',customer:'Test Buyer',currency:'USD',outstandingAdvance:0,expectedAdvance:200},{id:'C3',seller:'TTI',customer:'Test Buyer',currency:'USD',ref:'C3',outstandingAdvance:50}]},receipts:[]},currency:'USD',entity:()=> 'TTI',amendmentOf:''};
 vm.createContext(scope);vm.runInContext(receiptUI.slice(rowStart,rowEnd),scope);
 const items=scope.sourceRows();
 assert.equal(items.find(x=>x.invoiceRef==='CI1').amount,1000);
-assert.equal(items.find(x=>x.invoiceRef==='CI1').pendingRecognition,true);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').pendingRecognition,false);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').deferredValuation,true);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').targetType,'EXPORT_RECEIVABLE');
 assert.equal(items.find(x=>x.invoiceRef==='CI1').recognized,false);
 assert.equal(items.find(x=>x.invoiceRef==='CI2').targetType,'EXPORT_RECEIVABLE');
 assert(!items.some(x=>x.targetId==='DRAFT'||x.key==='CON|C1'));

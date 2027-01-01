@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "framework": "UK GAAP / FRS 102 design baseline",
   "principle": "Revenue is recognized when the approved contract-control policy says control transfers. Incoterms, shipment completion, invoice creation, customs documents and document dispatch are evidence inputs; none is treated as a universal accounting trigger by itself.",
   "entities": {
@@ -22,6 +22,7 @@
   },
   "candidateRules": {
     "CUSTOMER_EXPORT_SALE": {
+      "directPakistanOperationalRule": "TTI/BRM final issued commercial invoices become native-currency receivables immediately without separate Accounts approval. Verified invoices are valued once at the first actual Credit Advice gross realization rate and date; future settlements use that carrying basis. Exceptions with conflicting sources or existing advance applications require reconciliation. TG and period-close recognition controls remain unchanged.",
       "debit":"1210 Customer / Export Receivables",
       "credit":"4100 Export Sales",
       "requiresControlConfirmation":true,

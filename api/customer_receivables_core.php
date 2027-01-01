@@ -145,7 +145,7 @@ function tt_customer_receivables(array $store, array $root, array $entities, str
         if($asOf!==''&&$row['date']>$asOf)continue;
         $row['amount']=max(0,round($row['invoiceAmount']-$row['received'],2));
         if(!empty($row['provisional'])){$row['status']='Provisional — invoice pending';$provisional[]=$row;continue;}
-        $row['status']=$row['draft']?'Draft estimate':($row['pendingValuation']?'Carry-forward balance in invoice currency':($row['recognized']?'Recognized':'Issued — awaiting Accounts recognition'));
+        $row['status']=$row['draft']?'Draft estimate':($row['pendingValuation']?'Carry-forward balance in invoice currency':($row['recognized']?'Recognized':(in_array($row['entity'],['TTI','BRM'],true)?'Issued — awaiting Credit Advice':'Issued — awaiting Accounts recognition')));
         if($row['draft']){$drafts[]=$row;continue;}
         if($includeClosed)$issued[]=$row;
         if($row['amount']>.005)$open[]=$row;

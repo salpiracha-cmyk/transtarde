@@ -18,7 +18,7 @@
     try{return await request.promise;}finally{if(loading===request)loading=null;}
   }
   const isRevenueCandidate=c=>c?.candidateType==='CUSTOMER_EXPORT_SALE'||c?.candidateType==='TG_PAKISTAN_INTERCOMPANY';
-  function pending(){return (data.candidates||[]).filter(c=>isRevenueCandidate(c)&&!c.journalId&&String(c.status||'').includes('Pending'))}
+  function pending(){return (data.candidates||[]).filter(c=>isRevenueCandidate(c)&&!c.journalId&&String(c.status||'').includes('Pending')&&!(c.candidateType==='CUSTOMER_EXPORT_SALE'&&['TTI','BRM'].includes(c.entity)&&c.meta?.invoiceStage!=='Draft'))}
   function estimates(){return(data.candidates||[]).filter(c=>isRevenueCandidate(c)&&!c.journalId&&String(c.status||'').includes('Draft Estimate'))}
   function recognized(){return (data.candidates||[]).filter(c=>isRevenueCandidate(c)&&!!c.journalId)}
   function candidateName(c){return c.candidateType==='TG_PAKISTAN_INTERCOMPANY'?'Pakistan → TG Intercompany':'Customer Export Sale'}
@@ -56,7 +56,7 @@
   async function reviewInvoice(id,onComplete){
     if(q('#ttReceiptRecognitionReview'))return;
     await load();
-    const c=pending().find(row=>row.id===id&&row.candidateType==='CUSTOMER_EXPORT_SALE'&&row.entity===currentEntity()&&row.meta?.invoiceStage!=='Draft');
+    const c=(data.candidates||[]).find(row=>row.id===id&&!row.journalId&&row.candidateType==='CUSTOMER_EXPORT_SALE'&&row.entity===currentEntity()&&row.meta?.invoiceStage!=='Draft');
     if(!c){await onComplete?.();throw new Error('The invoice recognition status changed. Review the refreshed receipt list.');}
     style();
     const overlay=document.createElement('div');

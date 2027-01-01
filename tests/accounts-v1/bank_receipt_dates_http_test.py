@@ -55,3 +55,54 @@ stream_wrapper_unregister('php');stream_wrapper_register('php',LinkedDateInput::
             status,rejected=request('accounts_post_amend.php',{**correction,'postId':new['id'],'date':'2026-10-12'})
             assert status==422 and 'later SODA' in rejected['error'] and books.read_bytes()==frozen,'Active later SODA entries must still protect chronology'
     print('PASS native local/fellow receipt date correction: read-only preview, SODA payment dates, advances, audit, native reopen and stale retry')
+
+    # A genuine final export CI is a native receivable immediately; no Accounts
+    # approval, no invented shipment-date rate, and no duplicate sale on second receipt.
+    buyer='QA CAD Buyer'
+    def ci(n,amount,stage='Final'):
+        return {'id':'lot'+n,'kind':'lot','seller':'TTI','contractRef':'CAD'+n,'buyer':buyer,'commercial':{'saved':True,'status':stage,'invoiceNo':'CI'+n,'date':'2026-10-10','currency':'USD','lastInvoiceValue':amount}}
+    def candidate(n,amount,stage='Final'):
+        return {'id':'candidate'+n,'entity':'TTI','candidateType':'CUSTOMER_EXPORT_SALE','sourceKey':'EXPORT|lot'+n,'reference':'LOT'+n,'transactionCurrency':'USD','transactionAmount':amount,'status':'Pending Accounting Recognition','journalId':None,'meta':{'customer':buyer,'contractRef':'CAD'+n,'commercialInvoiceNo':'CI'+n,'commercialInvoiceDate':'2026-10-10','invoiceStage':stage}}
+    candidates={c['id']:c for c in [candidate('1',100),candidate('2',200),candidate('D',30,'Draft')]}
+    operational={'contracts':[{'id':'CAD'+n,'ref':'CAD'+n,'seller':'TTI','customer':buyer,'currency':'USD','contractValue':amount,'paymentCode':'CAD100'} for n,amount in [('1',100),('2',200),('D',30)]],'shipments':[ci('1',100),ci('2',200),ci('D',30,'Draft')]}
+    books.write_text(json.dumps({'revision':1,'journals':{},'exportReceipts':{},'exportCandidates':candidates}))
+    ops.write_text(json.dumps({'values':{'transtrade_export_v3_operational':json.dumps(operational)}}))
+    status,shown=request('export_receipts.php',{},'GET')
+    assert status==200,shown
+    rows=shown['sources']['pendingCustomerInvoices']
+    assert sorted((r['reference'],r['amount'],r['deferredValuation']) for r in rows)==[('CI1',100,True),('CI2',200,True)],rows
+    assert all(r['outstandingAdvance']==0 for r in shown['sources']['contracts'])
+    assert json.loads(books.read_text())['journals']=={}
+    def allocation(n,amount):
+        return {'targetType':'EXPORT_RECEIVABLE','targetId':'candidate'+n,'foreignAmount':amount,'contractRef':'CAD'+n,'invoiceRef':'CI'+n,'customer':buyer}
+    def advice(ref,rate,allocations):
+        amount=sum(a['foreignAmount'] for a in allocations)
+        return {'entity':'TTI','action':'post_receipt','date':'2026-10-14','bankAdviceRef':ref,'bankAccountId':'PKR','remitter':buyer,'transactionCurrency':'USD','foreignAmount':amount,'realizationRate':rate,'grossPkrEquivalent':round(amount*rate,2),'pkrBankCredit':round(amount*rate,2),'allocations':allocations}
+    original=books.read_bytes()
+    for invalid in [advice('DRAFT',280,[allocation('D',30)]),advice('OVER',280,[allocation('1',101)]),advice('WRONG',280,[dict(allocation('1',100),customer='Other Buyer')])]:
+        status,denied=request('export_receipts.php',invalid)
+        assert status==422 and books.read_bytes()==original,denied
+    first=advice('CAD-FIRST',280,[allocation('1',60),allocation('2',200)])
+    status,preview=request('export_receipts.php',{**first,'preview':True})
+    assert status==200 and len(preview['previews'])==3 and books.read_bytes()==original,preview
+    status,posted=request('export_receipts.php',first)
+    assert status==200,posted
+    saved=json.loads(books.read_text());sales=[j for j in saved['journals'].values() if j['sourceType']=='EXPORT_SALE_RECOGNIZED']
+    assert len(sales)==2 and sorted(j['totalCredit'] for j in sales)==[28000,56000],sales
+    assert sum(a['carryingPkr'] for a in posted['receipt']['allocations'])==72800
+    assert len(posted['receipt']['invoiceValuationJournalIds'])==2
+    frozen=books.read_bytes()
+    status,duplicate=request('export_receipts.php',first)
+    assert status==409 and books.read_bytes()==frozen,duplicate
+    status,shown=request('export_receipts.php',{},'GET')
+    assert status==200 and not shown['sources']['pendingCustomerInvoices'],shown
+    balances={r['id']:r['outstandingForeign'] for r in shown['sources']['invoices']}
+    assert balances['candidate1']==40 and balances['candidate2']==0,balances
+    status,paid=request('export_receipts.php',advice('CAD-SECOND',282,[allocation('1',40)]))
+    assert status==200,paid
+    saved=json.loads(books.read_text())
+    assert len([j for j in saved['journals'].values() if j['sourceType']=='EXPORT_SALE_RECOGNIZED'])==2
+    assert paid['receipt']['allocations'][0]['carryingPkr']==11200
+    assert any(l['account']=='7100' and l['credit']==80 for l in paid['journal']['lines']),paid
+    assert not paid['receipt']['invoiceValuationJournalIds']
+    print('PASS direct CAD invoice: native visibility without approval, exact full invoice valuation at first advice, preview, partial, full, duplicate/draft/customer/overpayment guards, FX and no duplicate sale')
