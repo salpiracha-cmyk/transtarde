@@ -1239,6 +1239,7 @@ function tt_post_workflow_icons(array $journal): array {
     $source=(string)($journal['meta']['originalSourceType']??$journal['sourceType']??'');
     if(in_array($source,['EXPORT_FOREIGN_RECEIPT','EXPORT_REALIZATION_BANK_DEBITS'],true))return ['customer','cashbank'];
     if($source==='TG_REMITTANCE_CONFIRMED')return ['tg'];
+    if($source==='FELLOW_EXPORTER_ADVANCE')return ['group-reports'];
     if($source==='INTERCOMPANY_ADVANCE_APPLIED')return ($journal['entity']??'')==='TG'?['supplier','tg']:['customer','cashbank'];
     if($source==='BANK_RECON_DIRECT_ENTRY'&&($journal['meta']['bankDirectType']??'')==='SAVING_PROFIT')return ['cashbank','reconciliation'];
     $groups=[

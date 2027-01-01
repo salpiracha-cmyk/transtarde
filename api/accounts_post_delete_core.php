@@ -33,9 +33,25 @@ function apd_cancel_settlement(array &$s,array $u,string $entity,string $sid,str
     foreach($created as $aid){$s['supplierAdvances'][$aid]['status']='Cancelled';$s['supplierAdvances'][$aid]['availableAmount']=0.0;$s['supplierAdvances'][$aid]['allocatedAmount']=0.0;$s['supplierAdvances'][$aid]['correctionReason']=$reason;}
     foreach((array)($s['paymentPlans']??[]) as $pid=>$plan)foreach((array)($plan['groups']??[]) as $key=>$group)if(($group['settlementId']??'')===$sid){unset($s['paymentPlans'][$pid]['groups'][$key]['settlementId']);$s['paymentPlans'][$pid]['status']='Open';}
 }
+/** A SODA advance owns exactly one same-company payment register row. */
+function apd_fellow_advance_link(array $s,array $j):?array {
+    if(($j['sourceType']??'')!=='FELLOW_EXPORTER_ADVANCE'||!in_array($j['entity']??'',['TTI','BRM'],true))return null;
+    $dealId=(string)($j['meta']['exporterDealId']??'');$d=$s['exporterDeals'][$dealId]??null;
+    if(!is_array($d)||($d['entity']??'')!==$j['entity']||($d['direction']??'')!=='SALE'||($d['id']??'')!==$dealId)return null;
+    $matches=[];foreach((array)($d['payments']??[]) as $key=>$p)if(($p['postId']??'')===($j['id']??''))$matches[$key]=$p;
+    if(count($matches)!==1)return null;$key=array_key_first($matches);$p=$matches[$key];
+    if(empty($p['advance'])||empty($p['incoming'])||!empty($p['reversalPostId']))return null;
+    $amount=0.;foreach((array)($j['lines']??[]) as $l)if(($l['account']??'')==='1230'){
+        if(($l['exporterDealId']??'')!==$dealId)return null;
+        $amount+=(float)($l['credit']??0)-(float)($l['debit']??0);
+    }
+    if($amount<=0||abs($amount-(float)($p['amountPKR']??0))>.005)return null;
+    return [$dealId,$key];
+}
+
 function apd_supported(array $s,array $j,?array $recordIndex=null):bool {
     if(!empty($j['reversalOf'])||!empty($j['reversedByPostId'])||!empty($j['meta']['reversedByPostId'])||!empty($j['meta']['deletedFromBooks']))return false;
-    if(apd_tg_supported($j)||($j['sourceType']??'')==='SALARY_ALLOCATED_PAYMENT'||apd_expense_invoice($s,$j)!=='')return true;
+    if(apd_fellow_advance_link($s,$j)!==null||apd_tg_supported($j)||($j['sourceType']??'')==='SALARY_ALLOCATED_PAYMENT'||apd_expense_invoice($s,$j)!=='')return true;
     $records=$recordIndex??apd_record_index($s);if(isset($records[$j['id']]))return true;
     if(!empty($j['meta']['historicalBagBillId']))return true;
     return (($j['sourceType']??'')==='POST_AMENDMENT_CORRECTION'&&in_array($j['meta']['originalSourceType']??'',['JV','OPENING_BALANCE_BF'],true))||in_array($j['sourceType']??'',['JV','OPENING_BALANCE_BF','BANK_ENTRY','SALARY_ADVANCE'],true)||($j['sourceType']??'')==='FORWARD_BOOKING_SETTLEMENT'||!empty($j['meta']['investmentTransactionId'])||!empty($j['meta']['receiptId'])||!empty($j['meta']['tgRemittanceId'])||!empty($j['meta']['settlementId']);
@@ -84,6 +100,15 @@ function apd_delete_working(array &$s,array $u,string $id,array $b,array $path=[
     if(!$handled&&!empty($j['meta']['tgRemittanceId'])){require_once __DIR__.'/tg_remittance_core.php';tgr_reopen($s,['remittanceId'=>$j['meta']['tgRemittanceId'],'date'=>$date,'reason'=>$reason],$u);$handled=true;}
     if(!$handled&&!empty($j['meta']['receiptId'])&&isset($s['exportReceipts'][$j['meta']['receiptId']])){require_once __DIR__.'/accounts_receipt_amend_core.php';$receipt=$s['exportReceipts'][$j['meta']['receiptId']];foreach(array_unique(array_merge([$receipt['entity']],!empty($receipt['tgMirrorPostIds'])?['TG']:[])) as $company)if(!tt_user_can_access_entity($u,$company,'Edit'))throw new DomainException('Edit permission for every linked company is required.');er_reverse_receipt_store($s,$j['meta']['receiptId'],$receipt['entity'],$date,$reason,$u);$handled=true;}
     if(!$handled&&!empty($j['meta']['settlementId'])&&isset($s['supplierSettlements'][$j['meta']['settlementId']])){apd_cancel_settlement($s,$u,$e,(string)$j['meta']['settlementId'],$date,$reason,$path);$handled=true;}
+    if(!$handled&&($j['sourceType']??'')==='FELLOW_EXPORTER_ADVANCE'){
+        $link=apd_fellow_advance_link($s,$j);if($link===null)throw new DomainException('The fellow-exporter advance source needs review before cancellation.');
+        [$dealId,$key]=$link;$reverseId=apd_reverse_plain($s,$u,$id,$reason);
+        $deal=&$s['exporterDeals'][$dealId];$deal['payments'][$key]['status']='Reversed';
+        $deal['payments'][$key]['reversalPostId']=$reverseId;$deal['payments'][$key]['reversalReason']=$reason;
+        $deal['version']=(int)($deal['version']??0)+1;
+        $deal['history'][]=['action'=>'cancel_advance','postId'=>$id,'reversalPostId'=>$reverseId,'reason'=>$reason,'by'=>$u['full_name']??$u['username']??'','at'=>gmdate('c')];
+        unset($deal);$handled=true;
+    }
     if(!$handled&&($j['sourceType']??'')==='SALARY_ADVANCE'){
         $aid=(string)($j['meta']['salaryAdvanceId']??'');$advance=$s['salaryAdvances'][$aid]??null;
         if(!is_array($advance)||($advance['journalId']??'')!==$id||($advance['entity']??'')!==$e)throw new DomainException('The salary advance source needs review before cancellation.');
