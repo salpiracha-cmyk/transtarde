@@ -66,3 +66,25 @@ $candidate=['entity'=>'TG','candidateType'=>'CUSTOMER_EXPORT_SALE','sourceKey'=>
     'meta'=>['contractRef'=>'XA-01','lotRef'=>'XA-01/L02','commercialInvoiceNo'=>'BUYER-CI-2','commercialInvoiceDate'=>'2026-10-11','invoiceStage'=>'Final']];
 check(tt_customer_receivables(['exportCandidates'=>[$candidate]],$estimateRoot,['TG'],'2026-10-11',true)['provisional']===[],'Saved final candidate also supersedes the matching loading estimate');
 echo "PASS provisional receivables use complete, scoped physical loads and are replaced once by the matching issued invoice\n";
+
+$cad=['paymentCode'=>'CAD100','advancePct'=>20];
+$lc=['paymentCode'=>'LC_SIGHT','advancePct'=>20];
+$custom=['paymentCode'=>'CUSTOM','advancePct'=>20];
+$scan=['paymentCode'=>'ADV_SCAN','advancePct'=>20,'balanceAdditionalEnabled'=>true,'paymentSectionOverride'=>'100% against scanned copies of documents'];
+check(tt_cr_contract_advance_pct($cad)===0.0&&tt_cr_contract_advance_pct($lc)===0.0&&tt_cr_contract_advance_pct($custom)===0.0&&tt_cr_contract_advance_pct($scan)===0.0,'No hidden advance for CAD, LC, legacy custom or full scan payment');
+check(tt_cr_contract_advance_pct(['paymentCode'=>'ADV_SCAN','advancePct'=>20])===20.0,'Genuine structured advance preserved');
+check(tt_cr_contract_advance_pct($custom+['advancePctExplicit'=>true])===20.0,'Explicit custom advance preserved');
+check(tt_cr_contract_advance_pct(['paymentCode'=>'ADV100','advancePct'=>20])===100.0,'100% advance preserved');
+check(tt_cr_remaining_advance(1000,20,0,1000)===0.0,'Issued full invoice replaces the advance');
+check(tt_cr_remaining_advance(1000,20,0,400)===120.0,'Partial shipment leaves advance only on remaining contract value');
+check(tt_cr_remaining_advance(1000,20,200,400)===0.0,'Previously paid full advance cannot reappear');
+$invoiceRoot=['contracts'=>[['ref'=>'C-TTI','seller'=>'TTI','currency'=>'USD','customer'=>'Test Buyer','paymentCode'=>'ADV_SCAN','advancePct'=>20]],'shipments'=>[lot('TTI','FIRST',1000),lot('TTI','SECOND',800),lot('TTI','DRAFT',200,'Draft')]];
+$one=candidate('TTI','FIRST',1000);$one['journalId']=null;
+$two=candidate('TTI','SECOND',800);
+$books=['exportCandidates'=>['FIRST'=>$one,'SECOND'=>$two],'exportReceipts'=>[['entity'=>'TTI','transactionCurrency'=>'USD','status'=>'Accounts Approved / Posted','allocations'=>[['targetType'=>'EXPORT_RECEIVABLE','targetId'=>'SECOND','foreignAmount'=>800]]]]];
+$projection=tt_cr_receipt_invoice_projection($books,$invoiceRoot,'TTI');
+check($projection['issuedTotals']['C-TTI|USD']===1800.0,'Fully settled invoices also suppress obsolete advances');
+check(count($projection['pending'])===1&&$projection['pending'][0]['reference']==='FIRST'&&$projection['pending'][0]['amount']===1000.0,'Full pending issued balance, not a draft or advance');
+check(tt_cr_receipt_invoice_projection($books,$invoiceRoot,'BRM')['pending']===[],'Pending receipts do not cross companies');
+check(tt_cr_receipt_invoice_projection($books,$invoiceRoot,'TTI','2026-10-07')['pending']===[],'An earlier receipt date does not consume a later issued invoice');
+echo "PASS issued invoice and true advance projection, no phantom CAD/scan advances\n";
