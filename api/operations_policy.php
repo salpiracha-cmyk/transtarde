@@ -294,12 +294,12 @@ function operations_validate_instruction_owner(string $module,string $key,string
 
 /** Existing rows require Edit, while new rows require Create on their actual workflow. */
 /** A cached Mill form cannot load a deleted SODA. Hold the Accounts read lock through the source commit. */
-function operations_guard_fellow_soda(string $key,string $oldJson,string $nextJson):void {
-    if($key!=='tt35exportersale'||!defined('TT_DATA_DIR'))return;
+function operations_guard_fellow_soda(string $key,string $oldJson,string $nextJson):mixed {
+    if($key!=='tt35exportersale'||!defined('TT_DATA_DIR'))return null;
     $old=json_decode($oldJson?:'[]',true,512,JSON_THROW_ON_ERROR);$next=json_decode($nextJson,true,512,JSON_THROW_ON_ERROR);$prior=[];
     foreach((array)$old as $r)if(is_array($r))$prior[(string)($r['id']??$r['ref']??'')]=$r;
     $check=[];foreach((array)$next as $r)if(is_array($r)&&!empty($r['exporterDealId'])&&!operations_same_value($prior[(string)($r['id']??$r['ref']??'')]??null,$r))$check[]=$r;
-    if(!$check)return;$path=TT_DATA_DIR.'/accounts.json';if(!is_file($path))return;
+    if(!$check)return null;$path=TT_DATA_DIR.'/accounts.json';if(!is_file($path))return null;
     $h=fopen($path,'rb');if(!$h||!flock($h,LOCK_SH))throw new DomainException('Fellow-exporter SODA source is unavailable.');
     // The request owns this lock until its operational transaction has committed or rolled back.
     register_shutdown_function(static function()use($h){if(is_resource($h)){flock($h,LOCK_UN);fclose($h);}});
@@ -308,6 +308,7 @@ function operations_guard_fellow_soda(string $key,string $oldJson,string $nextJs
         if(($d['status']??'')==='Deleted')throw new DomainException('This fellow-exporter SODA was deleted. Reopen the current SODA list before saving loading.');
         if(($d['entity']??'')!==($r['entity']??$r['accountEntity']??''))throw new DomainException('The fellow-exporter SODA belongs to different company books.');
     }
+    return $h;
 }
 /** A Pohanch save can update only the quality fields of its own linked Arrival List row. */
 function operations_pohanch_arrival_effect(array $user,array $before,array $next,array $expected): array {

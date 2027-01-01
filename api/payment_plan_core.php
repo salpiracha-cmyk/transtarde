@@ -126,10 +126,10 @@ function pl_post(array &$s,array $u,array &$plan,array $b):array{
    $fellowAtDate??=pl_fellow_receivables($s,$e,$date);
    $fellowCurrent??=pl_fellow_receivables($s,$e);
    $receivable=$fellowAtDate[$key]??null;
-   if(!$receivable||!isset($fellowCurrent[$key]))throw new DomainException('Select a posted fellow exporter invoice with an available balance.');
+   if(!$receivable||!isset($fellowCurrent[$key]))throw new DomainException('Select a posted fellow exporter dispatch or SODA with an available balance.');
    $available=min($receivable['available'],$fellowCurrent[$key]['available']);
    $fellowUsed[$key]=round(($fellowUsed[$key]??0)+$amount,2);
-   if($fellowUsed[$key]>$available+.005)throw new DomainException('Fellow exporter payment exceeds the available invoice balance of PKR '.number_format($available,2).'.');
+   if($fellowUsed[$key]>$available+.005)throw new DomainException('Fellow exporter payment exceeds the available posted balance of PKR '.number_format($available,2).'.');
    $dealId=$receivable['dealId'];
    $fellowByDeal[$dealId]=round(($fellowByDeal[$dealId]??0)+$amount,2);
    if($fellowByDeal[$dealId]>min($receivable['agreementBalance'],$fellowCurrent[$key]['agreementBalance'])+.005)throw new DomainException('Payments exceed the available fellow exporter agreement balance.');

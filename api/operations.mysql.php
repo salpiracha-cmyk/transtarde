@@ -77,6 +77,11 @@ function operations_related(array $values,array $meta,array $actor,array $keys):
 }
 /** The load is already durable. A bookkeeping failure must never invite a second stock entry. */
 function operations_local_sales_postings(string $key,string $before,string $after,array $user): array {
+    if($key==='tt35exportersale'){
+        require_once __DIR__.'/fellow_dispatch_recognition.php';
+        try{return ['fellowDispatchPostings'=>fd_auto_recognize($before,$after,$user)];}
+        catch(Throwable $error){error_log('Fellow dispatch accounting after physical save: '.$error->getMessage());return ['fellowDispatchPostingPending'=>true];}
+    }
     if($key!=='tt35localsales')return [];
     $old=array_column(tt_inv_rows([$key=>$before?:'[]'],$key),null,'id');
     $ids=[];
@@ -844,7 +849,7 @@ function operations_file_fallback(array $user): never {
     if (!in_array($sourceModule,['Exports','Mill','Milling','Accounts','Super Admin'],true)) operations_respond(['ok'=>false,'error'=>'Invalid source module.'],422);
     if (!operations_can_write($user,$sourceModule,$key)) operations_respond(['ok'=>false,'error'=>'Create or Edit permission is required for this module.'],403);
     operations_validate_key_module($user,$sourceModule,$key);
-    operations_guard_fellow_soda($key,'[]',$value);
+    $fellowSodaLock=operations_guard_fellow_soda($key,'[]',$value);
     if(in_array($key,TT_INV_PRIVATE_KEYS,true))operations_respond(['ok'=>false,'error'=>'Reconciliation is maintained by the server; open the Accounts or Directors report.'],403);
     if($key===TT_INV_CONFIRMATIONS && !tt_inv_has_action($user,'Mill',['stock','export'],'Create') && !tt_inv_has_action($user,'Mill',['stock','export'],'Edit'))operations_respond(['ok'=>false,'error'=>'Stock confirmation permission required.'],403);
     tt_maybe_auto_backup();
@@ -916,7 +921,7 @@ function operations_file_fallback(array $user): never {
             }
         }
         $revision=(int)($store['revision']??0);
-    } finally { lsc_unlock($localSalesLock);flock($handle,LOCK_UN); fclose($handle); }
+    } finally { lsc_unlock($localSalesLock);flock($handle,LOCK_UN); fclose($handle);lsc_unlock($fellowSodaLock); }
     if ($conflict) operations_respond(['ok'=>false,'conflict'=>true,'error'=>$contractRequest!==null?(($contractRequest['kind']??'')==='bagOrder'?'This Bag Order or its packing requirements changed. Reopen it before applying your edits.':'This contract or a linked record changed. Reopen it to review the latest saved version before applying your edits.'):'A newer shared update is available. Refresh before saving again.','keyVersion'=>$keyVersion],409);
     if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$revision,'keyVersion'=>$keyVersion,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($old,(string)($store['values'][$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
@@ -997,7 +1002,7 @@ try {
     }
 
     operations_validate_key_module($user,$sourceModule,$key);
-    operations_guard_fellow_soda($key,'[]',$value);
+    $fellowSodaLock=operations_guard_fellow_soda($key,'[]',$value);
     if(in_array($key,TT_INV_PRIVATE_KEYS,true))operations_respond(['ok'=>false,'error'=>'Reconciliation is maintained by the server; open the Accounts or Directors report.'],403);
     if($key===TT_INV_CONFIRMATIONS && !tt_inv_has_action($user,'Mill',['stock','export'],'Create') && !tt_inv_has_action($user,'Mill',['stock','export'],'Edit'))operations_respond(['ok'=>false,'error'=>'Stock confirmation permission required.'],403);
     tt_maybe_auto_backup();
@@ -1137,7 +1142,7 @@ try {
         $history->execute([$changedKey,$newVersion,hash('sha256',$changedValue),$now,$name,$userId,$writer]);
     }
     if($key==='tt30slips'&&!$printOnly)pr_stage_receipt_retry($arrivalBefore,(string)$nextValues[$key]);
-    $db->commit();lsc_unlock($localSalesLock??null);
+    $db->commit();lsc_unlock($localSalesLock??null);lsc_unlock($fellowSodaLock??null);
     if(isset($nativeReceipt))operations_respond(['ok'=>true,'revision'=>$version,'keyVersion'=>$version,'nativeLoading'=>$nativeReceipt]);
     if($key==='transtrade_export_v3_operational'&&tt_receipt_invoice_source_changed($oldPayload,(string)($nextValues[$key]??$value)))try{tt_receipt_invoice_sync();}catch(Throwable $linkError){error_log('Invoice narration link: '.$linkError->getMessage());}
     if($inventoryLock){$release=$db->prepare('SELECT RELEASE_LOCK(?)');$release->execute(['tt_inventory_'.substr(hash('sha256',operations_env('DB_NAME')),0,24)]);$inventoryLock=false;}

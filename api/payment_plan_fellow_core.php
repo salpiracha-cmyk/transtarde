@@ -22,6 +22,7 @@ function pl_fellow_receivables(array $store, string $entity, string $through = '
             $amount = (int)round(((float)($line['debit'] ?? 0) - (float)($line['credit'] ?? 0)) * 100);
             if (array_key_exists('fellowReceivableInvoice', $line)) {
                 $invoice = (string)$line['fellowReceivableInvoice'];
+                if($invoice===''){$unassigned[$dealId]=($unassigned[$dealId]??0)+$amount;continue;}
             } elseif (($original['sourceType'] ?? '') === 'FELLOW_EXPORTER_SETTLEMENT') {
                 $invoice = trim((string)($line['invoiceRef'] ?? ''));
             } else {
@@ -39,15 +40,26 @@ function pl_fellow_receivables(array $store, string $entity, string $through = '
         // their credit against each candidate rather than guessing the invoice.
         $unallocated = max(0, -($unassigned[$dealId] ?? 0));
         $dealBalance = array_sum($invoices) + ($unassigned[$dealId] ?? 0);
+        $candidateMax=0;
         foreach ($invoices as $invoice => $balance) {
             $available = min($balance - $unallocated, $dealBalance);
             if ($available <= 0) continue;
+            $candidateMax=max($candidateMax,$available);
             $invoice = (string)$invoice;
             $id = hash('sha256', json_encode([$dealId, $invoice], JSON_THROW_ON_ERROR));
             $rows[$id] = ['id'=>$id, 'dealId'=>(string)$dealId, 'partyId'=>(string)($deal['partyId'] ?? ''),
                 'payer'=>(string)$deal['party'], 'brand'=>(string)($deal['brand'] ?? ''),
                 'agreement'=>(string)(($deal['reference'] ?? '') ?: $dealId), 'invoice'=>$invoice,
                 'balance'=>$balance / 100, 'available'=>$available / 100, 'agreementBalance'=>$dealBalance / 100];
+        }
+        // One cheque may settle multiple dispatches. Keep its allocation at the
+        // SODA level instead of inventing which invoice was cleared.
+        if(count($invoices)>1&&$dealBalance>0&&$dealBalance>$candidateMax){
+            $id=hash('sha256',json_encode([$dealId,''],JSON_THROW_ON_ERROR));
+            $rows[$id]=['id'=>$id,'dealId'=>(string)$dealId,'partyId'=>(string)($deal['partyId']??''),
+                'payer'=>(string)$deal['party'],'brand'=>(string)($deal['brand']??''),
+                'agreement'=>(string)(($deal['reference']??'')?:$dealId),'invoice'=>'','isAgreementLevel'=>true,
+                'balance'=>array_sum($invoices)/100,'available'=>$dealBalance/100,'agreementBalance'=>$dealBalance/100];
         }
     }
     return $rows;
