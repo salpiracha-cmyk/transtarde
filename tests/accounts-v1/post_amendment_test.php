@@ -155,12 +155,12 @@ echo "PASS amended JV cancellation: current replacement, stable public ID, corre
 
 /* Cancelling a misclassified fellow-exporter receipt restores the actual SODA and cash balances. */
 require_once dirname(__DIR__,2).'/api/soda_cost_status.php';
-$hkm='HKM-EMROOZ';$postId='POST-2027-00008';
-$orig=['id'=>$postId,'entity'=>'TTI','date'=>'2027-01-01','sourceType'=>'FELLOW_EXPORTER_ADVANCE','reference'=>'AL HABIB CHEQUE','narration'=>'Customer advance received — HKM','status'=>'Posted','totalDebit'=>7200000,'totalCredit'=>7200000,'meta'=>['exporterDealId'=>$hkm,'customerAdvance'=>true],'lines'=>[
-    ['account'=>'1230','exporterDealId'=>$hkm,'counterparty'=>'HKM','debit'=>0,'credit'=>7200000],
-    ['account'=>'1120','cashAccountId'=>'CASH|TTI','exporterDealId'=>$hkm,'debit'=>7200000,'credit'=>0]
+$hkm='EXAMPLE-DEAL';$postId='POST-2026-00199';
+$orig=['id'=>$postId,'entity'=>'TTI','date'=>'2026-11-01','sourceType'=>'FELLOW_EXPORTER_ADVANCE','reference'=>'EXAMPLE CHEQUE','narration'=>'Customer advance received — Example exporter','status'=>'Posted','totalDebit'=>120000,'totalCredit'=>120000,'meta'=>['exporterDealId'=>$hkm,'customerAdvance'=>true],'lines'=>[
+    ['account'=>'1230','exporterDealId'=>$hkm,'counterparty'=>'Example exporter','debit'=>0,'credit'=>120000],
+    ['account'=>'1120','cashAccountId'=>'CASH|TTI','exporterDealId'=>$hkm,'debit'=>120000,'credit'=>0]
 ]];
-$hkmBook=['journals'=>[$postId=>$orig],'exporterDeals'=>[$hkm=>['id'=>$hkm,'entity'=>'TTI','direction'=>'SALE','version'=>3,'payments'=>[['postId'=>$postId,'date'=>'2027-01-01','amountPKR'=>7200000,'incoming'=>true,'advance'=>true]]]]];
+$hkmBook=['journals'=>[$postId=>$orig],'exporterDeals'=>[$hkm=>['id'=>$hkm,'entity'=>'TTI','direction'=>'SALE','version'=>3,'payments'=>[['postId'=>$postId,'date'=>'2026-11-01','amountPKR'=>120000,'incoming'=>true,'advance'=>true]]]]];
 check(apd_supported($hkmBook,$orig),'Linked SODA advance can be cancelled.');
 $invalid=$hkmBook;$invalid['exporterDeals'][$hkm]['entity']='BRM';
 check(!apd_supported($invalid,$orig),'Cross-company source mismatch cannot be cancelled.');
@@ -168,9 +168,9 @@ $denied=$hkmBook;try{apd_delete($denied,['canEdit'=>false],$postId,['reason'=>'W
 check($denied===$hkmBook,'Denied cancellation is nonmutating.');
 $before=$hkmBook;$result=apd_delete($hkmBook,$owner,$postId,['reason'=>'Third-party cheque not cash']);
 $reverse=$hkmBook['journals'][$result['reversalPostIds'][0]];
-check($reverse['lines'][0]['debit']===7200000&&$reverse['lines'][1]['credit']===7200000,'Reverse both cash and HKM control exactly.');
+check($reverse['lines'][0]['debit']===120000&&$reverse['lines'][1]['credit']===120000,'Reverse both cash and Example exporter control exactly.');
 check($hkmBook['exporterDeals'][$hkm]['payments'][0]['status']==='Reversed'&&$hkmBook['exporterDeals'][$hkm]['version']===4,'Source register retains reversal and advances version.');
-check(sc_payment_summary($hkmBook,$hkm,'2027-01-01')['netReceivedPKR']===0.0,'Cancelled advance no longer counts as customer receipt.');
+check(sc_payment_summary($hkmBook,$hkm,'2026-11-01')['netReceivedPKR']===0.0,'Cancelled advance no longer counts as customer receipt.');
 check($hkmBook['postDeletions'][0]['before'][$postId]===$orig,'Original retained in audit.');
 try{apd_delete($hkmBook,$owner,$postId,['reason'=>'Duplicate cancellation']);throw new RuntimeException('Duplicate advance cancellation accepted');}catch(DomainException){}
 echo "Fellow-exporter advance cancellation: journal, cash, SODA receipts, permissions and audit passed.\n";
