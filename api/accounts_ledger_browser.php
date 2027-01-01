@@ -110,7 +110,8 @@ $query=strtolower(trim((string)($_GET['q']??'')));
 $postEntries=$account==='POSTS';
 $activity=(string)($_GET['activity']??'all');if(!in_array($activity,['all','vouchers'],true)||($activity!=='all'&&!$postEntries))alb_fail('Select a supported transaction view.');
 $to=alb_date((string)($_GET['to']??date('Y-m-d')));
-$from=alb_date((string)($_GET['from']??date('Y').'-01-01'));
+// Default historical requests to the selected end-date year, not today's year.
+$from=alb_date((string)($_GET['from']??substr($to,0,4).'-01-01'));
 if($activity==='vouchers'){
     // Recent Transactions covers 60 calendar dates, including the selected end date.
     // Apply the same limit to browsers still sending the former all-dates request.

@@ -81,6 +81,9 @@
       if (invoice.candidateType === 'TG_PAKISTAN_INTERCOMPANY') continue;
       rows.push({key:`INV|${invoice.id}`,targetId:invoice.id,targetType:'EXPORT_RECEIVABLE',customer:invoice.customer || '',currency:String(invoice.currency || 'USD').toUpperCase(),amount:Number(invoice.outstandingForeign || 0),reference:invoice.contractRef || invoice.reference || '',invoiceRef:invoice.reference || '',contractRef:invoice.contractRef || '',narration:'Balance',isTg:false,recognized:true,mirrorCandidateId:invoice.mirrorCandidateId || '',fiRefs:Array.isArray(invoice.fiRefs) ? invoice.fiRefs : []});
     }
+    for (const invoice of data?.sources?.pendingCustomerInvoices || []) {
+      rows.push({key:`PENDING|${invoice.contractRef}|${invoice.reference}|${invoice.currency}`,targetId:invoice.candidateId||'',customer:invoice.label||'',currency:invoice.currency,amount:Number(invoice.amount||0),reference:invoice.reference,invoiceRef:invoice.reference,contractRef:invoice.contractRef,narration:'Invoice balance',isTg:false,recognized:false,pendingRecognition:true});
+    }
     for (const invoice of data?.sources?.tgPackInvoices || []) {
       rows.push({key:`TGPACK|${invoice.id}`,targetId:invoice.candidateId||`PACK|${invoice.id}`,targetType:invoice.recognized?'INTERCOMPANY_RECEIVABLE':'UNAPPLIED_TG',customer:'TG',currency:String(invoice.currency||'USD').toUpperCase(),amount:Number(invoice.outstandingForeign||0),invoiceValue:Number(invoice.value||0),reference:invoice.invoiceRef||'',invoiceRef:invoice.invoiceRef||'',contractRef:invoice.contractRef||'',carryForwardDraftId:invoice.carryForwardDraftId||'',carryForwardVersion:invoice.carryForwardVersion,narration:invoice.carryForwardDraftId?'Saved carry-forward — awaiting Post':'TG Pack invoice',isTg:true,recognized:!!invoice.recognized,mirrorCandidateId:invoice.mirrorCandidateId||'',fiRefs:[]});
     }
@@ -125,7 +128,7 @@
   function itemsHtml() {
     const rows = availableItems();
     if (!rows.length) return '<div class="tter-alert">No outstanding Export item matches this payer and currency.</div>';
-    return `<div class="tter-items">${rows.map(item => { const selected = chosen.get(item.key); return `<div class="tter-item"><input type="checkbox" data-er-item="${esc(item.key)}" ${selected ? 'checked' : ''}><div><b>${esc(itemLabel(item))}</b><small>${esc(item.isTg ? (item.recognized ? 'Posted TG intercompany invoice' : 'Held as unapplied TG until invoice / FI allocation') : item.customer)}</small></div><label>Apply ${esc(item.currency)}<input inputmode="decimal" data-er-applied="${esc(item.key)}" value="${esc(selected?.applied ?? '')}" ${selected ? '' : 'disabled'}></label></div>`; }).join('')}</div>`;
+    return `<div class="tter-items">${rows.map(item => { const selected = chosen.get(item.key); if(item.pendingRecognition)return `<div class="tter-item"><input type="checkbox" disabled aria-label="Invoice awaiting recognition"><div><b>${esc(itemLabel(item))}</b><small>${esc(item.customer)} · Issued — awaiting Accounts recognition</small></div>${item.targetId&&!amendmentOf?`<button type="button" class="btn" data-er-recognize="${esc(item.targetId)}">Review invoice</button>`:'<small>Review invoice source in Accounts / Exports</small>'}</div>`; return `<div class="tter-item"><input type="checkbox" data-er-item="${esc(item.key)}" ${selected ? 'checked' : ''}><div><b>${esc(itemLabel(item))}</b><small>${esc(item.isTg ? (item.recognized ? 'Posted TG intercompany invoice' : 'Held as unapplied TG until invoice / FI allocation') : item.customer)}</small></div><label>Apply ${esc(item.currency)}<input inputmode="decimal" data-er-applied="${esc(item.key)}" value="${esc(selected?.applied ?? '')}" ${selected ? '' : 'disabled'}></label></div>`; }).join('')}</div>`;
   }
   function chargeRule(code) { return (data?.deductionMaster || []).find(row => row.code === code); }
   function activeCharge(row) { const date=q('#erDate')?.value || today();return row && !/inactive|historical|draft/i.test(row.status || '') && (!row.effectiveFrom || date >= row.effectiveFrom) && (!row.effectiveTo || date <= row.effectiveTo) && (!row.entities || row.entities.toUpperCase().includes(entity())); }
@@ -241,6 +244,24 @@
     q('#erAddTgAdvance')?.addEventListener('click',()=>{const amount=num(q('#erTgAdvance')?.value);if(!amount)return toast('Enter a positive advance amount.',false);const item=availableItems().find(row=>row.key==='TGADV');chosen.set(item.key,{...item,amount,applied:amount});advanceEntry=false;renderTgBasket();});
     qa('[data-tg-remove]').forEach(button=>{button.disabled=!!selectedTgPayment;button.onclick=()=>{chosen.delete(button.dataset.tgRemove);renderTgBasket();};});
     qa('[data-tg-amount]').forEach(input=>{input.oninput=()=>{const item=chosen.get(input.dataset.tgAmount);item.applied=num(input.value);if(item.key==='TGADV')item.amount=item.applied;if(q('#erForeign')&&!q('#erForeign').dataset.edited)q('#erForeign').value=String(selectedExpected());calc();};});
+    qa('[data-er-recognize]').forEach(button=>button.onclick=async()=>{
+      const generation=formGeneration,company=entity();
+      try{
+        if(!window.TT_EXPORT_RECOGNITION_UI?.reviewInvoice)throw new Error('Open Accounts → Receivables → Export Recognition to review this invoice.');
+        await window.TT_EXPORT_RECOGNITION_UI.reviewInvoice(button.dataset.erRecognize,async()=>{
+          if(generation!==formGeneration||company!==entity()||q('#ttExportReceiptDialog')?.hidden)return;
+          await load();
+          if(generation!==formGeneration||company!==entity()||q('#ttExportReceiptDialog')?.hidden)return;
+          const available=new Map(availableItems().map(item=>[item.key,item]));
+          for(const [key,selected] of chosen){
+            const fresh=available.get(key);
+            if(!fresh||fresh.pendingRecognition)chosen.delete(key);
+            else chosen.set(key,{...fresh,applied:Math.min(num(selected.applied),fresh.amount)});
+          }
+          renderTgBasket();
+        });
+      }catch(error){toast(error.message||'Invoice review failed. Reopen the receipt to refresh the source.',false);}
+    });
     qa('[data-er-item]').forEach(box => { box.onchange = () => { if(selectedTgPayment){box.checked=true;return}const item = availableItems().find(row => row.key === box.dataset.erItem); if (box.checked && item) chosen.set(item.key,{...item,applied:item.amount||0}); else chosen.delete(box.dataset.erItem); renderTgBasket(); }; });
     qa('[data-er-applied]').forEach(input => { input.oninput = () => { const item = chosen.get(input.dataset.erApplied); if (item) { item.applied = num(input.value); chosen.set(input.dataset.erApplied,item); } calc(); }; });
     q('#erCurrency')?.addEventListener('change', event => { if(selectedTgPayment)return; currency = event.target.value; advanceEntry=false;tgBankId = (tgData?.banks||[]).find(bank=>bank.currency===currency&&bank.settings?.defaultReceiptAccount)?.id||(tgData?.banks||[]).find(bank=>bank.currency===currency)?.id||''; chosen.clear(); render(); });

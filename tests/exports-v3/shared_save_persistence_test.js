@@ -131,6 +131,7 @@ function fixture({quota=false,initial='{"shipments":[]}',moduleId='exports'}={})
  const app=fs.readFileSync(require('node:path').join(__dirname,'../../exports/app.js'),'utf8');
  const filenameMetadata=app.slice(app.indexOf('function salesContractDownloadMeta('),app.indexOf('function printSavedSalesContract('));
  const handler=app.slice(app.indexOf('function saveContract(print)'),app.indexOf('function nextBagPoNo()'));
+ const paymentWordingHelper=app.slice(app.indexOf('function fullDocumentPaymentWording('),app.indexOf('function selectPaymentPreset('));
  const original={id:'CONTRACT-1',ref:'QA/001',status:'Awaiting Customer Confirmation',issued:true,qty:25};
  const shipment={id:'PROCESS-1',kind:'process',contractRef:original.ref};
  const state={contracts:[original],shipments:[shipment],millSync:{},fi:[]};
@@ -147,7 +148,7 @@ function fixture({quota=false,initial='{"shipments":[]}',moduleId='exports'}={})
   clearContractCheckpoint(){},salesContractPrint:()=>'<p>Contract</p>',
   directPrint:async(...args)=>{prints.push(args);return prints.length>1;},render(){}
  });
- const saveAndPrint=vm.runInContext(filenameMetadata+handler+';saveContract(true)',ctx);
+ const saveAndPrint=vm.runInContext(filenameMetadata+paymentWordingHelper+handler+';saveContract(true)',ctx);
  assert.equal(await saveAndPrint,false);
  assert.equal(saves[0].processId,'PROCESS-1');
  assert.equal(JSON.parse(saves[0].payload).contracts[0].qty,26);

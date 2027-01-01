@@ -153,3 +153,38 @@ function tt_customer_receivables(array $store, array $root, array $entities, str
     usort($open,static fn($a,$b)=>strcmp($a['entity'],$b['entity'])?:strcmp($a['reference'],$b['reference']));
     return ['rows'=>$open,'drafts'=>$drafts,'entities'=>$entities,'provisional'=>$provisional]+($includeClosed?['issued'=>$issued]:[]);
 }
+
+/** Payment wording is not an accounting amount. Only structured advance terms qualify.
+ * Old custom wording had no editable advance field; do not resurrect its hidden default.
+ */
+function tt_cr_contract_advance_pct(array $contract): float {
+    $code=strtoupper(trim((string)($contract['paymentCode']??'')));
+    $pct=max(0.0,min(100.0,(float)($contract['advancePct']??0)));
+    $override=!empty($contract['balanceAdditionalEnabled'])?trim((string)(($contract['paymentSectionOverride']??'')?:($contract['paymentWordingOverride']??''))):($code==='CUSTOM'?trim((string)($contract['customPayment']??'')):'');
+    // A legacy full-document-payment override is evidence of no advance, not a receipt.
+    if($override!==''&&!preg_match('/\badvance\b/i',$override)&&preg_match('/\b100\s*%/',$override)&&preg_match('/\b(?:CAD|C\s*\.\s*A\s*\.\s*D|cash\s+against\s+documents|scan(?:ned)?\s+cop(?:y|ies))\b/i',$override))return 0.0;
+    if($code==='ADV100')return 100.0;
+    if(in_array($code,['ADV_SCAN','ADV_CAD'],true))return $pct;
+    if($code==='CUSTOM'&&!empty($contract['advancePctExplicit']))return $pct;
+    return 0.0;
+}
+
+/** One issued-invoice projection for the receipt selector and advance ceiling.
+ * Keep closed invoices in the issued total so settlement cannot resurrect an advance.
+ * The caller owns journal recognition and carrying-value calculations.
+ */
+function tt_cr_receipt_invoice_projection(array $books,array $root,string $entity,string $asOf=''):array {
+    $issued=tt_customer_receivables($books,$root,[$entity],$asOf,false,true)['issued'];
+    $totals=[];$pending=[];
+    foreach($issued as $row){
+        $key=$row['contractRef'].'|'.$row['currency'];
+        $totals[$key]=round(($totals[$key]??0)+max(0,(float)$row['invoiceAmount']),2);
+        if(empty($row['recognized'])&&empty($row['pendingValuation'])&&$row['amount']>.005)$pending[]=$row;
+    }
+    return ['issuedTotals'=>$totals,'pending'=>$pending];
+}
+
+function tt_cr_remaining_advance(float $contractValue,float $pct,float $received,float $issuedValue):float {
+    $remainingContract=max(0,round($contractValue-$issuedValue,2));
+    return max(0,round(min($contractValue*$pct/100-$received,$remainingContract*$pct/100),2));
+}
