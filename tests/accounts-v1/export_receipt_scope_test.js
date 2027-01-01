@@ -28,3 +28,10 @@ const term={paymentCode:'ADV_SCAN',advancePct:20};termScope.selectPaymentPreset(
 assert(termScope.fullDocumentPaymentWording({paymentCode:'ADV_SCAN',balanceAdditionalEnabled:true,paymentSectionOverride:'100% against scan copies'}));
 assert(!termScope.fullDocumentPaymentWording({paymentCode:'ADV_SCAN',balanceAdditionalEnabled:true,paymentSectionOverride:'20% advance and balance on scan copies'}));
 console.log('PASS pending issued full invoice, posted balance, true advance, and payment preset reset');
+
+const recognitionUI=fs.readFileSync('accounts/export-recognition-ui.js','utf8');
+const rs=recognitionUI.indexOf('  const isRevenueCandidate='),re=recognitionUI.indexOf('  function estimates()',rs);
+const recognitionScope={data:{candidates:[{id:'old-final',entity:'TTI',candidateType:'CUSTOMER_EXPORT_SALE',status:'Pending Accounting Recognition',meta:{invoiceStage:'Final'}},{id:'new-final',entity:'BRM',candidateType:'CUSTOMER_EXPORT_SALE',status:'Issued — awaiting Credit Advice',meta:{invoiceStage:'Final'}},{id:'tg',entity:'TG',candidateType:'CUSTOMER_EXPORT_SALE',status:'Pending Accounting Recognition',meta:{invoiceStage:'Final'}},{id:'pack',entity:'TTI',candidateType:'TG_PAKISTAN_INTERCOMPANY',status:'Pending Accounting Recognition'}]}};
+vm.createContext(recognitionScope);vm.runInContext(recognitionUI.slice(rs,re),recognitionScope);
+assert.equal(JSON.stringify(recognitionScope.pending().map(c=>c.id)),JSON.stringify(['tg','pack']));
+console.log('PASS no routine recognition approval for old/new final direct customer invoices; TG recognition still present');
