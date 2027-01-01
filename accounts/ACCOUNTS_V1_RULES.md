@@ -194,6 +194,7 @@ Search/secondary matching uses the natural invoice details: customer reference, 
 Export sale data comes from Exports and should not be retyped in Accounts. TTI shipper posts to TTI; BRM shipper posts to BRM.
 
 Customer ledger remains exclusively in its invoice/transaction currency. Management may show a separate indicative PKR equivalent using SBP rates.
+For TTI/BRM direct customer sales, the final issued commercial invoice immediately becomes a native-currency receivable without a separate Accounts approval. The first posted Credit Advice values the verified final net invoice in PKR at its actual gross realization rate and settles the applied native amount; later receipts use the established carrying rate and record FX differences. This operational posting policy does not alter the separate TG/intercompany workflow or period-close reconciliation. Missing or conflicting source documents or prior advances require reconciliation, not a routine approval.
 
 Freight and other shipment costs are linked from their actual expense ledgers/entries to the invoice/lot/shipment for profitability.
 

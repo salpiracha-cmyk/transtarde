@@ -8,11 +8,13 @@ console.log('Exports receipt scope: customer/TG Pack/other-lot separation, rever
 
 const receiptUI=fs.readFileSync('accounts/export-receipts-ui.js','utf8');
 const rowStart=receiptUI.indexOf('  function sourceRows()'),rowEnd=receiptUI.indexOf('  function payers()',rowStart);
-const scope={data:{sources:{invoices:[{id:'POSTED',recognized:true,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:800,contractRef:'C2',reference:'CI2',customer:'Test Buyer',currency:'USD'},{id:'DRAFT',recognized:false,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:300}],pendingCustomerInvoices:[{candidateId:'PENDING',contractRef:'C1',reference:'CI1',label:'Test Buyer',currency:'USD',amount:1000}],contracts:[{id:'C1',seller:'TTI',customer:'Test Buyer',currency:'USD',outstandingAdvance:0,expectedAdvance:200},{id:'C3',seller:'TTI',customer:'Test Buyer',currency:'USD',ref:'C3',outstandingAdvance:50}]},receipts:[]},currency:'USD',entity:()=> 'TTI',amendmentOf:''};
+const scope={data:{sources:{invoices:[{id:'POSTED',recognized:true,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:800,contractRef:'C2',reference:'CI2',customer:'Test Buyer',currency:'USD'},{id:'DRAFT',recognized:false,candidateType:'CUSTOMER_EXPORT_SALE',outstandingForeign:300}],pendingCustomerInvoices:[{candidateId:'PENDING',deferredValuation:true,contractRef:'C1',reference:'CI1',label:'Test Buyer',currency:'USD',amount:1000}],contracts:[{id:'C1',seller:'TTI',customer:'Test Buyer',currency:'USD',outstandingAdvance:0,expectedAdvance:200},{id:'C3',seller:'TTI',customer:'Test Buyer',currency:'USD',ref:'C3',outstandingAdvance:50}]},receipts:[]},currency:'USD',entity:()=> 'TTI',amendmentOf:''};
 vm.createContext(scope);vm.runInContext(receiptUI.slice(rowStart,rowEnd),scope);
 const items=scope.sourceRows();
 assert.equal(items.find(x=>x.invoiceRef==='CI1').amount,1000);
-assert.equal(items.find(x=>x.invoiceRef==='CI1').pendingRecognition,true);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').pendingRecognition,false);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').deferredValuation,true);
+assert.equal(items.find(x=>x.invoiceRef==='CI1').targetType,'EXPORT_RECEIVABLE');
 assert.equal(items.find(x=>x.invoiceRef==='CI1').recognized,false);
 assert.equal(items.find(x=>x.invoiceRef==='CI2').targetType,'EXPORT_RECEIVABLE');
 assert(!items.some(x=>x.targetId==='DRAFT'||x.key==='CON|C1'));
@@ -26,3 +28,10 @@ const term={paymentCode:'ADV_SCAN',advancePct:20};termScope.selectPaymentPreset(
 assert(termScope.fullDocumentPaymentWording({paymentCode:'ADV_SCAN',balanceAdditionalEnabled:true,paymentSectionOverride:'100% against scan copies'}));
 assert(!termScope.fullDocumentPaymentWording({paymentCode:'ADV_SCAN',balanceAdditionalEnabled:true,paymentSectionOverride:'20% advance and balance on scan copies'}));
 console.log('PASS pending issued full invoice, posted balance, true advance, and payment preset reset');
+
+const recognitionUI=fs.readFileSync('accounts/export-recognition-ui.js','utf8');
+const rs=recognitionUI.indexOf('  const isRevenueCandidate='),re=recognitionUI.indexOf('  function estimates()',rs);
+const recognitionScope={data:{candidates:[{id:'old-final',entity:'TTI',candidateType:'CUSTOMER_EXPORT_SALE',status:'Pending Accounting Recognition',meta:{invoiceStage:'Final'}},{id:'new-final',entity:'BRM',candidateType:'CUSTOMER_EXPORT_SALE',status:'Issued — awaiting Credit Advice',meta:{invoiceStage:'Final'}},{id:'tg',entity:'TG',candidateType:'CUSTOMER_EXPORT_SALE',status:'Pending Accounting Recognition',meta:{invoiceStage:'Final'}},{id:'pack',entity:'TTI',candidateType:'TG_PAKISTAN_INTERCOMPANY',status:'Pending Accounting Recognition'}]}};
+vm.createContext(recognitionScope);vm.runInContext(recognitionUI.slice(rs,re),recognitionScope);
+assert.equal(JSON.stringify(recognitionScope.pending().map(c=>c.id)),JSON.stringify(['tg','pack']));
+console.log('PASS no routine recognition approval for old/new final direct customer invoices; TG recognition still present');
