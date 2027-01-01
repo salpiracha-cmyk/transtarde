@@ -365,12 +365,12 @@ def run():
     before_browser_transport=opsfile.read_bytes()
     page.locator('#ttShipmentBillVendor').fill('JJ');page.locator('#ttShipmentBillEntry [type=submit]').click();page.wait_for_function("document.querySelector('#ttShipmentBillError').textContent.includes('Bill not posted')");assert 'TRANSPORTER' in page.locator('#ttShipmentBillError').inner_text()
     page.locator('#ttShipmentBillVendor').fill('Cedar Horizon Haulage');page.locator('#ttShipmentBillEntry [type=submit]').click();confirm_accounting_review(page,'BILL POSTED');page.get_by_role('heading',name='BILL POSTED').wait_for()
-    assert re.search(r'2026-\d+',page.locator('.tt-bill-confirmation').inner_text())
+    assert re.search(rf'{time.strftime("%Y")}-\d+',page.locator('.tt-bill-confirmation').inner_text())
     page.screenshot(path=str(evidence/'transporter-bill-confirmation.png'))
     status,registered=request('/api/accounts_workflows_v1.php?entity=TTI&section=transport');assert status==200 and next(x for x in registered['bills'] if x['invoiceNo']=='BROWSER-TRANSPORT')['total']==153200 and len(next(x for x in registered['bills'] if x['invoiceNo']=='BROWSER-TRANSPORT')['lines'])==2
     assert opsfile.read_bytes()==before_browser_transport,'Transport posting changed Mill records'
     page.locator('#ttShipmentBillPay').click();assert page.locator('#ttSimpleBills [data-bank]').input_value()=='qa-bank-default';page.locator('#ttSimpleBills [data-bank-method]').select_option('CHEQUE');assert page.locator('#ttSimpleBills [data-reference]').locator('..').inner_text()=='CHEQUE NUMBER';assert page.locator('#ttSimpleBills [data-cheque-date]').count()==1;page.locator('#ttSimpleBills [data-bank-method]').select_option('ONLINE_BANKING');page.locator('#ttSimpleBills [data-narration]').fill('Fixture user narration');page.locator('#ttSimpleBills [data-amount]').fill('50000');page.locator('#ttSimpleBills [data-source]').select_option('CASH');page.locator('#ttSimpleBills [type=submit]').click();page.locator('[data-review-post]').click();page.locator('#tt-post-confirmation').wait_for();assert page.locator('#ttSimpleBills').count()==0;assert page.locator('#tt-post-confirmation').count()==1
-    assert re.search(r'2026-\d+',page.locator('#tt-post-confirmation').inner_text())
+    assert re.search(rf'{time.strftime("%Y")}-\d+',page.locator('#tt-post-confirmation').inner_text())
     page.locator('#tt-post-confirmation [data-close]').click()
     page.evaluate("TT_ALL_LEDGERS.open('2130','supplier')");page.locator('#tal-party').fill('Cedar Horizon Haulage');page.locator('#tal-go').click();page.wait_for_function("document.querySelector('.tal-total')?.textContent.includes('103,200.00')")
     assert '50000' not in page.locator('.tal-total').inner_text() and '50,000.00' in page.locator('.tal-total').inner_text()
