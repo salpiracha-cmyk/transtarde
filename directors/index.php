@@ -19,6 +19,7 @@ $canSeeDaily = gm_permission($user, 'DAILY', 'View', 'Directors');
 $canSeeCosting = dt_cost_permission($user);
 $canSeeZakat = gm_permission($user,'ZAKAT','View','Directors');
 $canSeeFellowExporters = dt_permission($user);
+$canSeeLocalSalesAlarm = in_array($user['role']??'',['Director','Super Admin'],true)&&tt_user_can_open_module($user,'Accounts')&&tt_user_can_module_action($user,'Accounts','customer','View')&&tt_user_can_access_entity($user,'TTI','View')&&tt_user_can_access_entity($user,'BRM','View');
 $canSeeMillPerformance = false;
 foreach (['TTI', 'BRM'] as $entity) {
     if (tt_user_can_access_entity($user, $entity, 'View') && tt_inv_can_report($user, $entity)) {
@@ -116,6 +117,13 @@ a.tile{text-decoration:none;color:inherit}
             <h3>Bank account deletion approvals</h3>
             <div id="bankDeletionApprovals" class="empty">Loading bank approval requests…</div>
         </section>
+        <?php if ($canSeeLocalSalesAlarm): ?>
+        <section class="homeAlerts">
+            <h3>Local Sales control</h3>
+            <button class="btn" id="refreshLocalSalesAlarm" type="button">Refresh</button>
+            <div id="directorLocalSalesAlarm" class="empty" role="status">Open alerts to load the current ratio.</div>
+        </section>
+        <?php endif; ?>
         <?php if ($canSeeFellowExporters): ?>
         <section class="homeAlerts">
             <h3>Shipment cost reviews</h3>
@@ -132,7 +140,7 @@ a.tile{text-decoration:none;color:inherit}
 </section>
 <section id="tgWorkspace" class="hidden"><div class="panel"><div class="panelHead"><div><button class="btn" id="backDirectors">← Go Back to Main</button><h2 style="margin-top:12px">TG Master</h2><p>Restricted TG company, banking, exchange/closing and compliance control.</p></div></div><div id="tgMasterRoot"></div></div></section>
 <section id="brokerageWorkspace" class="hidden"><div class="panel"><div class="panelHead"><div><button class="btn" id="backBrokerageDirectors">← Go Back to Main</button><h2 style="margin-top:12px">Brokerage Master</h2></div></div><div id="brokerageMasterRoot"></div></div></section></main>
-<script src="cost-alerts.js"></script><script src="../accounts/print-dialog.js"></script><script src="../accounts/bank-payment-details.js"></script><script src="../accounts/post-confirmation-ui.js"></script><script src="../accounts/company-investments-ui.js"></script><script src="../accounts/assets-registry-ui.js?v=20261001-properties-1"></script><script src="/session-activity.js?v=20261207-idle-2h"></script><script src="/brand-theme.js?v=20261006-number-entry-1"></script><script src="tg-master.js?v=20260927-close-navigation-1"></script><script src="brokerage-master.js?v=20260909-1"></script><script src="freight-master.js?v=20260927-close-navigation-1"></script><script src="daily-rates.js"></script><script src="home-summary.js"></script>
+<script src="cost-alerts.js"></script><script src="local-sales-alarm.js"></script><script src="../accounts/print-dialog.js"></script><script src="../accounts/bank-payment-details.js"></script><script src="../accounts/post-confirmation-ui.js"></script><script src="../accounts/company-investments-ui.js"></script><script src="../accounts/assets-registry-ui.js?v=20261001-properties-1"></script><script src="/session-activity.js?v=20261207-idle-2h"></script><script src="/brand-theme.js?v=20261006-number-entry-1"></script><script src="tg-master.js?v=20260927-close-navigation-1"></script><script src="brokerage-master.js?v=20260909-1"></script><script src="freight-master.js?v=20260927-close-navigation-1"></script><script src="daily-rates.js"></script><script src="home-summary.js"></script>
 <script src="../mill-duplicate-approvals.js"></script><script src="bag-acceptance-approvals.js"></script>
 <script>
 (()=>{'use strict';

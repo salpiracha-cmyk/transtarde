@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "status": "TRANSTRADE_INTERNAL_CONTROL_PENDING_AUDITOR_LEGAL_CONFIRMATION",
   "purpose": "Local sales are an exception to the export business and must be separately monitored and controlled without ever preventing Accounts from recording an actual transaction.",
   "financialYearEnd": "06-30",
@@ -18,7 +18,7 @@
   "controls": {
     "separateFromExportSales": true,
     "productOrByProductRequired": true,
-    "accountsApprovalRequiredForExceptions": true,
+    "accountsApprovalRequiredForExceptions": false,
     "recogniseRoutineSalesFromSavedMillDispatch": true,
     "millCanPostLedger": false,
     "warningAtOrAbovePercent": 4.8,
@@ -29,8 +29,9 @@
     "showByProductBreakdown": true,
     "raiseAccountsAlert": true,
     "raiseOwnerDirectorAlertAtCritical": true,
-    "closingExceptionIfCriticalExceeded": true,
-    "rule": "Accounts must always be able to post a real completed sale. Breaches are controlled through alarms, exception reporting, audit trail and prospective operational approvals, not by suppressing or blocking accounting recognition."
+    "closingExceptionIfCriticalExceeded": false,
+    "closingAlarmIfCriticalExceeded": true,
+    "rule": "The 4.8% warning and 5% critical alarm are monitoring only. Recognise a valid completed sale, including a saved fellow-exporter dispatch, without requiring a ratio exception reason, approval or posting hold. Preserve permissions, source validation, ordinary accounting controls, alarm records and exception reporting."
   }
 }
 

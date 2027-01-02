@@ -51,17 +51,20 @@ dt_advance($books,$example,['amountPKR'=>100000,'bankId'=>'CASH|TTI','reference'
 $working=dt_local_working($books,$example,'2026-10-02',$dispatch);
 check(!$working['billingFinal']&&$working['unrecognizedDispatchPKR']===980000.0,'Delivered value visible before final review');
 blocked(fn()=>dt_post_settlement($books,$example,$working,$u,'2026-10-02','fixture'),'Original final route still requires review');
-blocked(fn()=>dt_recognize_local_dispatch($books,$example,$dispatch,$u,'2026-10-02'),'Existing critical control unchanged');
-$journal=dt_recognize_local_dispatch($books,$example,$dispatch,$u,'2026-10-02','Fixture exception');
+$journal=dt_recognize_local_dispatch($books,$example,$dispatch,$u,'2026-10-02');
+check($journal['localSalesAlarm']==='CRITICAL','Critical ratio raises alarm without a reason or approval');
+$warnings=array_values($books['alerts']??[]);check(count($warnings)===1&&$warnings[0]['type']==='LOCAL_SALES_CRITICAL'&&$warnings[0]['postId']===$journal['postId'],'Fellow-exporter critical alert written against journal');
 closeTo(dt_book_balance($books,'EXAMPLE','2026-10-02'),880000,'Recognized delivered balance after actual advance');
 check($books['journals'][$journal['postId']]['meta']['billingStage']==='PROVISIONAL_DISPATCH','Explicit provisional source stage');
 $n=count($books['journals']);
 check(!empty(dt_recognize_local_dispatch($books,$example,$dispatch,$u,'2026-10-02','Fixture exception')['alreadyPosted'])&&count($books['journals'])===$n,'Repeated dispatch recognition is idempotent');
+check(count($books['alerts'])===1,'Repeated dispatch does not duplicate the alarm');
 $extra=[['ref'=>'EXAMPLE|MILL|B','exporterDealId'=>'EXAMPLE','entity'=>'TTI','displayName'=>'Example Rice','containers'=>[['id'=>'TRUCK-B','date'=>'2026-10-03','g'=>6000,'net'=>5900]]]];
 $both=array_merge($dispatch,$extra);
 check(array_keys(fd_new_dispatch_ids(json_encode($dispatch),json_encode($both)))===['EXAMPLE'],'Only additional truck triggers automatic recognition');
 check(!fd_new_dispatch_ids(json_encode($both),json_encode($both)),'No recognition triggered by unchanged source');
-$next=dt_recognize_local_dispatch($books,$example,$both,$u,'2026-10-03','Fixture exception');
+$next=dt_recognize_local_dispatch($books,$example,$both,$u,'2026-10-03');
+check($next['localSalesAlarm']==='CRITICAL'&&count($books['alerts'])===2,'Additional valid dispatch posts with a separate alert');
 closeTo($next['amountPKR'],588000,'Second dispatch posts only incremental value');
 $books['exporterDeals']['EXAMPLE']=$example;
 $sources=array_values(pl_fellow_receivables($books,'TTI'));
@@ -74,8 +77,15 @@ $edited=$both;$edited[0]['containers'][0]['g']=11000;
 blocked(fn()=>dt_recognize_local_dispatch($books,$example,$edited,$u,'2026-10-03','Fixture exception'),'Cannot silently revise a recognized weight');
 $example['bagDeductionPKR']=30000;$example['bagDeductionLoadedMT']=16;$example['localReviewVersion']=2;$example['localReviewHash']=dt_local_review_hash($books,$example,dt_native_state($example,$both,'2026-10-03'));
 $reviewed=dt_local_working($books,$example,'2026-10-03',$both);
-$adjust=dt_post_settlement($books,$example,$reviewed,$u,'2026-10-03','Fixture final review');
+$adjust=dt_post_settlement($books,$example,$reviewed,$u,'2026-10-03');
+check(count($books['alerts'])===2,'Bags correction with no incremental gross revenue does not duplicate an alarm');
 closeTo($adjust['amountPKR'],2000,'Final bags review posts only the difference');
 closeTo(dt_book_balance($books,'EXAMPLE','2026-10-03'),1470000,'No second sale recognition');
 check(dt_local_working($books,$example,'2026-10-03',$both)['billingFinal'],'Reviewed and adjusted dispatch now final');
 echo "PASS provisional dispatch recognition, agreement settlement, idempotence and final differences\n";
+
+// Advisory boundary tests, including the case of a missing export denominator.
+foreach([[4.79,'OK'],[4.8,'WARNING'],[4.99,'WARNING'],[5.0,'CRITICAL'],[7.0,'CRITICAL'],[null,'CRITICAL']] as [$ratio,$level]){
+    check(ls_control_alarm_level(['projectedRatioPercent'=>$ratio,'warningPercent'=>4.8,'criticalPercent'=>5.0])===$level,'Local Sales advisory boundary '.$level);
+}
+echo "PASS warning and critical alarm boundaries, including missing exports\n";
