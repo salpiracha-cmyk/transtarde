@@ -375,7 +375,7 @@ require $argv[1];
               'date':'2026-10-22','rowKeys':keys,'selectedOutstanding':300,'applyPaymentDifferenceAsDiscount':False,
               'sources':[{'type':'THIRD_PARTY','relationship':'FELLOW_EXPORTER_RECEIVABLE','fellowReceivableId':source['id'],
                           'method':'CHEQUE','reference':'EXCESS-CHEQUE','amount':304.37}],
-              'requestKey':'excess-payment-fixture-'+treatment}
+              'requestKey':'excess-payment-fixture-'+treatment.replace('_','-')}
         before=books.read_bytes()
         call(body,409)
         body['excessTreatment']=treatment

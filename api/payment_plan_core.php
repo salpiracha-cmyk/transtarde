@@ -114,6 +114,7 @@ function pl_reverse(array &$s,array $u,string $e,string $sid,string $date,string
 function pl_next_due_excess(array &$s,array $u,array &$plan,string $group,string $date,array $keys,array $full,float $surplus):array{
  $entity=$plan['entity'];$mode=$plan['mode'];$byPayee=!empty($plan['groupByPayee']);
  $selectedPayees=array_fill_keys(array_column($full['rows'],'broker'),true);
+ if(count($selectedPayees)!==1||isset($selectedPayees['']))throw new DomainException('Select bills for a single actual payee before automatically allocating an excess payment.');
  $candidates=[];$capacity=0.;
  foreach(pl_raw_rows($s,$entity,$mode) as $r){
   if(in_array($r['rowKey'],$keys,true)||$r['held']||($byPayee?$r['broker']:$r['group'])!==$group||!isset($selectedPayees[$r['broker']]))continue;
