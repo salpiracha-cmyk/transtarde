@@ -351,4 +351,63 @@ require $argv[1];
         assert {r['billId']:r['outstanding'] for r in restored['tableRows']}=={'S1':100,'S2':200,'S3':300}
     print('PASS HKM Emrooz and Shams settle with one linked voucher, exact invoice, untouched bank, replay and reversal')
 
+    # Excess cheque treatment is explicit, preview-bound, and confined to the same payee.
+    extra_store=json.loads(json.dumps(fellow))
+    extra_store['commodityBills']['OTHER']=bill('OTHER','Other Broker','',900,'2026-09-04','OTHER-TRUCK')
+    extra_store['commodityBills']['FUTURE']=bill('FUTURE','Shams Broker','',900,'2026-09-04','FUTURE-TRUCK')
+    extra_store['commodityBills']['FUTURE']['billDate']='2026-11-01'
+    extra_store['journals']['PAYER-CATEGORIES']={'id':'PAYER-CATEGORIES','entity':'TTI','date':'2026-09-01','status':'Posted','lines':[
+        {'account':'1220','counterparty':'Local Sales Customer','debit':800,'credit':0},
+        {'account':'1220','counterparty':'Small Local Customer','debit':10,'credit':0},
+        {'account':'1210','counterparty':'Export Customer','debit':900,'credit':0},
+        {'account':'1230','counterparty':'Staff Advance','debit':900,'credit':0},
+        {'account':'1250','counterparty':'Supplier Advance','debit':900,'credit':0}]}
+    for treatment in ['NEXT_DUE','ON_ACCOUNT']:
+        seed(extra_store)
+        payload=read()
+        assert {r['name'] for r in payload['commercialPayerAccounts']}=={'Local Sales Customer','Small Local Customer'}
+        assert not any(r['name']==deal['party'] and r['account']=='1230' for r in payload['payerAccounts'])
+        source=next(r for r in payload['fellowReceivables'] if r['invoice']=='EMROOZ-2')
+        keys=[r['rowKey'] for r in payload['tableRows'] if r['billId'] in ['S1','S2']]
+        plan=call({'action':'create','mode':'PARTY','bankIds':[],'rowKeys':keys,'date':'2026-10-22',
+                   'tablePlanning':True,'throughDate':'2026-09-06'})['result']['plan']
+        body={'action':'post','planId':plan['id'],'group':'Shams Broker','version':plan['version'],
+              'date':'2026-10-22','rowKeys':keys,'selectedOutstanding':300,'applyPaymentDifferenceAsDiscount':False,
+              'sources':[{'type':'THIRD_PARTY','relationship':'FELLOW_EXPORTER_RECEIVABLE','fellowReceivableId':source['id'],
+                          'method':'CHEQUE','reference':'EXCESS-CHEQUE','amount':304.37}],
+              'requestKey':'excess-payment-fixture-'+treatment}
+        before=books.read_bytes()
+        call(body,409)
+        body['excessTreatment']=treatment
+        call(body,409)
+        preview=call({**body,'action':'preview_payment'})['preview']
+        assert books.read_bytes()==before and preview['totalDebit']==preview['totalCredit']==304.37
+        x=preview['meta']['excessPayment']
+        assert x['amount']==4.37 and x['selectedNet']==300 and x['treatment']==treatment
+        if treatment=='NEXT_DUE':
+            assert len(x['allocations'])==1 and x['allocations'][0]['billId']=='S3'
+            assert x['allocations'][0]['paidAmount']==4.37 and x['allocations'][0]['balanceAfter']==295.63
+            changed=json.loads(before);changed['commodityBills']['S0']=bill('S0','Shams Broker','',100,'2026-09-03','EARLIER')
+            books.write_text(json.dumps(changed));changed_bytes=books.read_bytes()
+            call({**body,'excessReviewHash':x['reviewHash']},409)
+            assert books.read_bytes()==changed_bytes
+            books.write_bytes(before)
+        else:
+            assert x['onAccountAmount']==4.37 and x['allocations']==[]
+        body['excessReviewHash']=x['reviewHash']
+        posted=call(body)['result'];sett=posted['settlement']
+        assert sett['netPayment']==304.37 and sett['discountAmount']==0
+        after=books.read_bytes();assert call(body)['result']==posted and books.read_bytes()==after
+        due={r['billId']:r['outstanding'] for r in read()['tableRows']}
+        assert due.get('S1',0)==due.get('S2',0)==0 and due['OTHER']==900 and due['FUTURE']==900
+        assert due['S3']==(295.63 if treatment=='NEXT_DUE' else 300)
+        assert sett['onAccountAmount']==(0 if treatment=='NEXT_DUE' else 4.37)
+        assert next(r for r in read()['fellowReceivables'] if r['invoice']=='EMROOZ-2')['available']==95.63
+        call({'action':'correct','planId':plan['id'],'group':'Shams Broker','version':posted['plan']['version'],
+              'date':'2026-10-22','reason':'Reverse explicit excess fixture'})
+        due={r['billId']:r['outstanding'] for r in read()['tableRows']}
+        assert due['S1']==100 and due['S2']==200 and due['S3']==300
+        assert next(r for r in read()['fellowReceivables'] if r['invoice']=='EMROOZ-2')['available']==400
+    print('PASS explicit excess treatment, stale review, next same-payee truck, optional advance, payer filtering and reversal')
+
 print('Payment plans: bank scope, personal banks, grouping, source splits, replay, correction, oldest JV allocations, advances, denied access and independent brokerage passed.')
