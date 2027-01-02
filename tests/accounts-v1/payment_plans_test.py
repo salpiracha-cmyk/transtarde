@@ -398,10 +398,15 @@ require $argv[1];
         posted=call(body)['result'];sett=posted['settlement']
         assert sett['netPayment']==304.37 and sett['discountAmount']==0
         after=books.read_bytes();assert call(body)['result']==posted and books.read_bytes()==after
-        due={r['billId']:r['outstanding'] for r in read()['tableRows']}
+        due={r['billId']:r.get('beforeAdvance',r['outstanding']) for r in read()['tableRows']}
         assert due.get('S1',0)==due.get('S2',0)==0 and due['OTHER']==900 and due['FUTURE']==900
         assert due['S3']==(295.63 if treatment=='NEXT_DUE' else 300)
         assert sett['onAccountAmount']==(0 if treatment=='NEXT_DUE' else 4.37)
+        if treatment=='ON_ACCOUNT':
+            persisted=json.loads(after)
+            assert {a['billId'] for a in sett['allocations']}=={'S1','S2'}
+            advance=persisted['supplierAdvances'][sett['unallocatedAdvanceId']]
+            assert advance['amount']==4.37 and advance['allocatedAmount']==0
         assert next(r for r in read()['fellowReceivables'] if r['invoice']=='EMROOZ-2')['available']==95.63
         call({'action':'correct','planId':plan['id'],'group':'Shams Broker','version':posted['plan']['version'],
               'date':'2026-10-22','reason':'Reverse explicit excess fixture'})
