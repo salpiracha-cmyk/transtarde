@@ -54,7 +54,7 @@ require $argv[1];
         status,view=request('local_sales_control',{},method='GET');assert status==200,(status,view)
         assert books.read_bytes()==before and ops.read_bytes()==source_before,'GET wrote data'
         c=next(c for c in view['pending'] if c['soda']=='QA')
-        status,d=request('local_sales_control',{'entity':'TTI','action':'approve_candidate','candidateId':c['id'],'sourceFingerprint':c['sourceFingerprint'],'exceptionNote':'Fixture only'});assert status==200,(status,d)
+        status,d=request('local_sales_control',{'entity':'TTI','action':'approve_candidate','candidateId':c['id'],'sourceFingerprint':c['sourceFingerprint']});assert status==200,(status,d)
         assert ops.read_bytes()==source_before,'Accounting changed physical stock'
         return d
     def approve_pay():
@@ -64,6 +64,7 @@ require $argv[1];
     seed(initial());p=approve_pay();assert balance('2510')==-222704 and balance('1220')==0
     sale=approve_sale();assert balance('2510')==0 and balance('1220')==0 and balance('1110')==222704
     assert balance('4200')==0 and balance('4300')==-222704
+    alarm=next(iter(json.loads(books.read_text())['alerts'].values()));assert alarm['type']=='LOCAL_SALES_CRITICAL' and alarm['postId']==sale['journal']['id'] and not alarm['exceptionNote'],alarm
     revenue=next(l for l in sale['journal']['lines'] if l['account']=='4300');assert revenue['subaccountName']=='Powder Sales'
     assert sale['advanceJournal']['date']=='2026-11-13','Do not apply receipt before its date'
     status,ledger=request('local_customer_ledger',{},method='GET');assert status==200 and ledger['closingBalance']==0 and len(ledger['rows'])==2,(status,ledger)
@@ -197,20 +198,26 @@ require $argv[1];
     assert status==200 and d['localSalesPostings']=={'NEW-LOAD':'Posted'} and books.read_bytes()==before
     print('PASS BRM warehouse ordinary sale before printing: net billing, gross stock facts, approved advance, replay and no duplicate.')
 
-    # A marker supplied for an unchanged historical truck is discarded. A newly saved
-    # truck above the control threshold remains in Accounts review.
+    # A forged marker on an unchanged historical truck is discarded. A newly saved
+    # truck above the control threshold posts with an alarm only.
     legacy={**ordinary,'id':'LEGACY','soda':'LEGACY','loads':[{**load,'bridgeId':'LEGACY-LOAD'}]}
     another={**ordinary,'id':'REVIEW','soda':'REVIEW','loads':[]}
     ops.write_text(json.dumps({'revision':1,'values':{source_key:json.dumps([legacy,another])},'meta':{source_key:{'version':1}}}))
     seed({'revision':0,'journals':{}})
     marked={**legacy,'loads':[{**legacy['loads'][0],'autoRecognitionRequested':True}]}
     saved=save_sources([marked,{**another,'loads':[{**load,'bridgeId':'REVIEW-LOAD'}]}],1)
-    assert saved['localSalesPostings']=={'REVIEW-LOAD':'Accounts review required'},saved
+    assert saved['localSalesPostings']=={'REVIEW-LOAD':'Posted'},saved
     assert 'autoRecognitionRequested' not in json.loads(saved['value'])[0]['loads'][0]
-    assert json.loads(books.read_text())['journals']=={}
+    logged=json.loads(books.read_text());assert len(logged['journals'])==1 and len(logged['alerts'])==1
+    posted=next(iter(logged['journals'].values()));alarm=next(iter(logged['alerts'].values()))
+    assert posted['meta']['automaticRecognition'] and alarm['type']=='LOCAL_SALES_CRITICAL' and alarm['postId']==posted['id']
     status,d=request('local_sales_control',{},query='?entity=BRM',method='GET')
-    assert status==200 and [r['soda'] for r in d['pending']]==['REVIEW'],(status,d)
-    print('PASS historic dispatch ignored, critical-ratio exception still reaches Accounts review.')
+    assert status==200 and not any(r['soda']=='REVIEW' for r in d['pending']),(status,d)
+    before=books.read_bytes();status,d=request('local_sales_control',{'action':'retry_dispatch','sourceId':'REVIEW'})
+    assert status==200 and d['localSalesPostings']=={'REVIEW-LOAD':'Posted'} and books.read_bytes()==before
+    status,d=request('local_sales_control',{},query='?entity=BRM&view=alarm',method='GET')
+    assert status==200 and d['summary']['status']=='CRITICAL' and 'pending' not in d and books.read_bytes()==before
+    print('PASS historic dispatch ignored; critical-ratio truck posts and records one non-blocking alert.')
 
     # A by-product loading saved in the mill also posts at gross cargo weight.
     powder={**sale_source,'id':'POWDER-SODA','soda':'POWDER','date':today,'tons':1,'rate':62,'loads':[],'pay':[]}

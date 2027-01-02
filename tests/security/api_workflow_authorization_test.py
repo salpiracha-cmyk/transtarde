@@ -152,6 +152,8 @@ require $argv[1];
     assert data['summary']['restricted'] is True and 'exportSales' not in data['summary'] and 'BRM Secret' not in json.dumps(data) and '987654' not in json.dumps(data),data
     assert books.read_bytes()==before
     assert request('local_sales_control',{},'?entity=BRM',method='GET')[0]==403
+    status,alarm=request('local_sales_control',{},'?entity=TTI&view=alarm',method='GET');assert status==200 and alarm['summary']['restricted'] and 'pending' not in alarm and '987654' not in json.dumps(alarm),alarm
+    assert request('local_sales_control',{},'?entity=BRM&view=alarm',method='GET')[0]==403 and books.read_bytes()==before
     status,preflight=request('local_sales_control',{'action':'preflight','saleDate':'2026-10-01','amount':100});assert status==200 and preflight['summary']['restricted'] and '987654' not in json.dumps(preflight),preflight
     scoped['localSalesCandidates']['TTI-S'].update({'amount':100,'product':'Rice','sourceKey':'GATE-1','soda':'S-1','loadedKg':1})
     seed(scoped);status,posted=request('local_sales_control',{'entity':'TTI','action':'approve_candidate','candidateId':'TTI-S'});assert status==200 and posted['summary']['restricted'] and '987654' not in json.dumps(posted),posted

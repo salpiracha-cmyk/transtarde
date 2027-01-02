@@ -80,7 +80,7 @@ function ls_post_sale(array &$store,array $c,array $user,array $before,array $su
         'weighbridgeGrossKg'=>$c['weighbridgeGrossKg']??0,'emptyTareKg'=>$c['emptyTareKg']??0,
         'netLoadedKg'=>$c['netLoadedKg']??($c['loadedKg']??0),'stockLocation'=>$c['stockLocation']??'',
         'stockReference'=>$c['stockReference']??'','costStatus'=>$c['costStatus']??'Cost posting pending',
-        'localSalesControlBefore'=>$before,'localSalesControlProjected'=>$summary,'criticalException'=>$isCritical,
+        'localSalesControlBefore'=>$before,'localSalesControlProjected'=>$summary,'criticalException'=>$isCritical,'localSalesControlAlarm'=>ls_control_alarm_level($summary),
         'exceptionNote'=>$exceptionNote,'automaticRecognition'=>$automatic,
     ];
     $journal=ls_journal($store,$c,$user,'LOCAL_SALE_RECOGNIZED',$date,$ref,'Local Sale — '.$product.' — '.$party,$lines,$meta);
@@ -108,20 +108,12 @@ function ls_post_sale(array &$store,array $c,array $user,array $before,array $su
         $store['journals'][$advanceJournal['id']]=$advanceJournal;
     }
 
-    $status=$isCritical?'Approved / Posted — Critical Control Exception':($automatic?'Automatically Posted':'Approved / Posted');
+    $status=$automatic?'Automatically Posted':'Approved / Posted';
     $store['localSalesCandidates'][$id]=array_replace($c,[
-        'status'=>$status,'journalId'=>$journal['id'],'advanceApplied'=>round($apply,2),'reviewNote'=>$exceptionNote,
+        'status'=>$status,'journalId'=>$journal['id'],'advanceApplied'=>round($apply,2),'reviewNote'=>$exceptionNote,'localSalesControlAlarm'=>ls_control_alarm_level($summary),
         'reviewedAt'=>gmdate('c'),'reviewedBy'=>(string)($user['full_name']??$user['username']??'Accounts'),
     ]);
-    if($isCritical){
-        $alertId='LSCTRL-'.gmdate('YmdHis').'-'.substr(hash('sha256',$id),0,6);
-        $store['alerts'][$alertId]=[
-            'id'=>$alertId,'type'=>'LOCAL_SALES_CRITICAL','entity'=>$entity,'date'=>$date,'reference'=>$ref,
-            'message'=>'Local Sales ratio is at or above the critical control after posting.',
-            'ratioPercent'=>$summary['projectedRatioPercent'],'criticalPercent'=>$summary['criticalPercent'],
-            'exceptionNote'=>$exceptionNote,'status'=>'Open','createdAt'=>gmdate('c'),'audience'=>['Accounts','Director','Owner'],
-        ];
-    }
+    ls_record_control_alarm($store,$journal,$summary,$exceptionNote);
     return [$journal,$advanceJournal];
 }
 
@@ -185,14 +177,13 @@ function ls_auto_recognize(array $sourceIds,array $user): array {
             }
             $before=ls_summary($store,$today,$policy);
             $projected=ls_summary($store,$today,$policy,(float)$sale['amount']);
-            if(ls_is_critical($projected['projectedRatioPercent'],(float)$projected['criticalPercent'])
-                ||ls_auto_review_reason($store,$sale,$today,(string)$before['financialYearFrom'])!==''){
+            if(ls_auto_review_reason($store,$sale,$today,(string)$before['financialYearFrom'])!==''){
                 $results[$key]='Accounts review required';continue;
             }
             try{
                 $sale=ls_with_brokery($sale);
                 $updated=$store;
-                ls_post_sale($updated,$sale,$user,$before,$projected,false,'',true);
+                ls_post_sale($updated,$sale,$user,$before,$projected,ls_is_critical($projected['projectedRatioPercent'],(float)$projected['criticalPercent']),'',true);
                 $store=$updated;$changed=true;$results[$key]='Posted';
             }catch(DomainException $error){
                 $results[$key]='Accounts review required';
