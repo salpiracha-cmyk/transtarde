@@ -257,9 +257,20 @@ def run():
             op=context.request.get(base+'/api/operations.mysql.php').json();returns=[r for r in json.loads(op['values']['tt32stockadj']) if r.get('returnVersion')];assert len(returns)==1 and returns[0]['rawRiceKg']==400 and returns[0]['byProducts']=={'Sweeping':-400}
             assert len([r for r in json.loads(op['values']['tt32labourfeed']) if r.get('paltaiSourceId')])==1
             mill.reload();mill.locator('.mill-card[onclick="chooseMill(1)"]').click();stock=mill.evaluate("computedStockRows()");assert next(r['kg'] for r in stock if r['name']=='Sweeping')==200;assert next(r['kg'] for r in stock if r['name']=='IRRI-6 White Raw Rice')==raw_before+400
-            # Directors SODA preparation legitimately updates nonfinancial Accounts registers.
+            # Only the four valid completed dispatches may create journals; other operational
+            # saves, gate pass printing, rejected overloads, and nonfinancial retries must not.
             current_books=json.loads(books.read_text());cash_snapshot=json.loads(original_books)
-            for cash_key in ['journals','generalExpenses','millPettyRequests']:
+            before_journals=cash_snapshot['journals'];after_journals=current_books['journals']
+            assert all(after_journals.get(key)==value for key,value in before_journals.items()),'Existing journals were altered'
+            added=[j for key,j in after_journals.items() if key not in before_journals]
+            local_posts=[j for j in added if j['sourceType']=='LOCAL_SALE_RECOGNIZED']
+            exporter_posts=[j for j in added if j['sourceType']=='FELLOW_EXPORTER_SETTLEMENT']
+            assert len(added)==4 and len(local_posts)==2 and len(exporter_posts)==2,added
+            assert sorted(sum(l['credit'] for l in j['lines'] if l['account']=='4300') for j in local_posts)==[4000,6000],local_posts
+            assert all(j['meta']['automaticRecognition'] and j['meta']['localSalesControlAlarm']=='CRITICAL' for j in local_posts),local_posts
+            assert sorted(sum(l['credit'] for l in j['lines'] if l['account']=='4200') for j in exporter_posts)==[2000,3000],exporter_posts
+            assert {j['id'] for j in exporter_posts}=={post['postId'] for post in linked['settlementPosts']},exporter_posts
+            for cash_key in ['generalExpenses','millPettyRequests']:
                 assert current_books.get(cash_key)==cash_snapshot.get(cash_key),'Nonfinancial operational saves changed '+cash_key
             assert not errors,errors
             # Native Pohanch uses the approved purchase feed; failure retains the entry, retry keeps one identity.
